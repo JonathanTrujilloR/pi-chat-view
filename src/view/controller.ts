@@ -5,8 +5,8 @@
 
 import { createItemsBuilder, type ItemsBuilder, type ItemsOptions, type SessionEntryLike } from "../model/items.ts";
 import type { ChatView } from "./chat-view.ts";
-import { gentleInsets, type Insets } from "./gentle-insets.ts";
-import { chatHeight, countRows, measureBottom, type Renderable } from "./layout.ts";
+import { gentleCardStyle, gentleInsets, type CardStyle, type Insets } from "./gentle-insets.ts";
+import { chatHeight, countRows, measureBottom, viewportRect, type Renderable, type ScreenRect } from "./layout.ts";
 import { hideImages, type ImageHandle } from "./pi-images.ts";
 import { copyToClipboard, type NativeClipboardLike } from "./clipboard.ts";
 import { ImageModal, type ImageData, type ImageModalDeps } from "./image-modal.ts";
@@ -14,7 +14,7 @@ import { ImageModal, type ImageData, type ImageModalDeps } from "./image-modal.t
 /** Cells kept clear around the image modal, on every side. */
 export const MODAL_MARGIN = 2;
 
-const NO_INSETS: Insets = { top: 0, right: 0 };
+const NO_INSETS: Insets = { top: 0, right: 0, bottom: 0 };
 
 export const UNAVAILABLE = "Chat view unavailable: unexpected Pi layout";
 export const NEEDS_TUI = "Chat view needs Pi's interactive terminal";
@@ -32,6 +32,8 @@ export interface TuiLike {
   /** Fullscreen only: Pi's own selection copy (internal, duck typed) and its copy-on-select setting. */
   copyTextToClipboard?: unknown;
   getCopyOnSelect?: unknown;
+  /** Fullscreen only: Pi's last layout frame (pi-tui `LayoutFrame`, internal, duck typed; see `viewportRect`). */
+  readonly currentLayout?: unknown;
 }
 
 export interface KeybindingsLike {
@@ -58,7 +60,8 @@ export interface ContextLike {
 }
 
 export interface ControllerDeps {
-  createView(theme: unknown): ChatView;
+  /** `cardStyle` reads Gentle's card style now (see gentle-insets.ts); the view frames its cards with it. */
+  createView(theme: unknown, cardStyle: () => CardStyle): ChatView;
   matchesKey(data: string, key: string): boolean;
   /** What is streaming and running now, for this branch (see `live.ts`). */
   liveOptions?(branch: readonly SessionEntryLike[]): ItemsOptions;
@@ -96,8 +99,10 @@ interface Session {
   unsubscribe?: () => void;
   /** Rows from the last measure; 0 hides the overlay. */
   height: number;
-  /** Gentle's header rows and rail columns from the last measure (see gentle-insets.ts). */
+  /** Gentle's header rows, status bar rows and rail columns from the last measure (see gentle-insets.ts). */
   insets: Insets;
+  /** Pi's transcript viewport from its last fullscreen frame, when known: the chat covers exactly it. */
+  box?: ScreenRect;
   /** Pi's transcript `scrollTop` when last seen, to follow its scrolling (see `followPiScroll`). */
   piScrollTop?: number;
   /** Whether Pi's transcript followed its end when last seen: only a change to following moves the chat. */
@@ -127,10 +132,15 @@ export function createChatToggle(deps: ControllerDeps): ChatToggle {
   };
 
   /** Rows the chat may take right now and Gentle's chrome around it, or undefined when the layout is not Pi's. */
-  const measure = (s: Session): { height: number; insets: Insets } | undefined => {
+  const measure = (s: Session): { height: number; insets: Insets; box?: ScreenRect } | undefined => {
     const tui = s.tui;
     if (tui === undefined || (tui.mode !== "regular" && tui.mode !== "fullscreen")) return undefined;
     const { rows, columns } = tui.terminal;
+    // Fullscreen: Pi's own last frame says exactly where its transcript is; Gentle's chrome is outside it.
+    if (tui.mode === "fullscreen") {
+      const box = viewportRect(tui.currentLayout, columns, rows);
+      if (box !== undefined) return { height: box.height, insets: NO_INSETS, box };
+    }
     const insets = gentleInsets(tui.terminal, columns, tui.mode);
     // With Gentle's rail painting, the bottom region lives in the editor column and wraps at its width.
     const width = columns - insets.right;
@@ -138,7 +148,7 @@ export function createChatToggle(deps: ControllerDeps): ChatToggle {
     if (bottomRows === undefined) return undefined;
     // Regular mode: only a transcript shorter than the screen matters, so it is counted up to the screen's height.
     const docRows = tui.mode === "regular" ? countRows(tui.children[0]!, width, rows, deps.isContainer) : 0;
-    const height = chatHeight({ mode: tui.mode, termRows: rows - insets.top, docRows, bottomRows });
+    const height = chatHeight({ mode: tui.mode, termRows: rows - insets.top - insets.bottom, docRows, bottomRows });
     return { height, insets };
   };
 
@@ -175,6 +185,7 @@ export function createChatToggle(deps: ControllerDeps): ChatToggle {
     const m = measure(s);
     s.height = m?.height ?? 0;
     s.insets = m?.insets ?? NO_INSETS;
+    s.box = m?.box;
     if (s.view !== undefined) s.view.targetHeight = s.height;
     followPiScroll(s);
     return s.height;
@@ -297,7 +308,7 @@ export function createChatToggle(deps: ControllerDeps): ChatToggle {
       (tui, theme, keybindings, done) => {
         s.tui = tui;
         s.done = done;
-        const view = deps.createView(theme);
+        const view = deps.createView(theme, () => gentleCardStyle(tui.terminal));
         s.view = view;
         // A click on a drawn image opens it large; no modal deps (no Kitty renderer) leaves it a no-op.
         const modalDeps = deps.imageModal?.(theme);
@@ -338,10 +349,13 @@ export function createChatToggle(deps: ControllerDeps): ChatToggle {
             anchor: "top-left",
             // Below Gentle's header and left of its Status rail, like the transcript it covers.
             get row() {
-              return s.insets.top;
+              return s.box?.y ?? s.insets.top;
             },
-            col: 0,
+            get col() {
+              return s.box?.x ?? 0;
+            },
             get width() {
+              if (s.box !== undefined) return s.box.width;
               return s.insets.right > 0 ? (s.tui?.terminal.columns ?? 0) - s.insets.right : "100%";
             },
             get maxHeight() {

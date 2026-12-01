@@ -19,6 +19,7 @@ import {
 } from "@earendil-works/pi-tui";
 
 import { ChatView } from "./chat-view.ts";
+import type { CardStyle } from "./gentle-insets.ts";
 import type { ImageModalDeps, ModalImage } from "./image-modal.ts";
 import { createRowsCache, renderChatRows, type RenderDeps } from "./render.ts";
 
@@ -148,7 +149,12 @@ export function isPlainContainer(node: unknown): boolean {
   }
 }
 
-export function createPiChatView(theme: Theme): ChatView {
+/** `cardStyle`: Gentle's card style now (default: the chat's own look). Float needs the theme's backgrounds. */
+export function createPiChatView(theme: Theme, cardStyle: () => CardStyle = () => "plain"): ChatView {
+  const style = (): CardStyle => {
+    const s = cardStyle();
+    return s === "float" && typeof theme.bg !== "function" ? "neon" : s;
+  };
   const cache = new Map<string, string[]>();
   // Drawn groups: a live rebuild redraws the newest turn, not the session.
   const rows = createRowsCache();
@@ -196,7 +202,9 @@ export function createPiChatView(theme: Theme): ChatView {
   };
   return new ChatView({
     renderLines: (items, width, expanded, expansion) =>
-      renderChatRows(items, width, deps, { now: new Date(), expanded, cache: rows, expansionVersion: expansion }),
+      renderChatRows(items, width, deps, { now: new Date(), expanded, cache: rows, expansionVersion: expansion, cardStyle: style() }),
+    // Switching the style in Gentle redraws the rows.
+    look: style,
     fg: deps.fg,
     visibleWidth,
     truncate: deps.truncate,

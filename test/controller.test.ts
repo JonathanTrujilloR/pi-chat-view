@@ -2,7 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { NEEDS_TUI, UNAVAILABLE } from "../src/view/controller.ts";
-import { GENTLE_SIDEBAR_STATE } from "../src/view/gentle-insets.ts";
+import { GENTLE_CARD_STYLE, GENTLE_SIDEBAR_STATE, type CardStyle } from "../src/view/gentle-insets.ts";
+import { ChatView } from "../src/view/chat-view.ts";
+import { renderChatRows } from "../src/view/render.ts";
+import { deps } from "./fake-deps.ts";
 import { harness, rows } from "./controller-harness.ts";
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -50,6 +53,49 @@ test("with Gentle's header and Status rail painting, the chat sits below the hea
   assert.deepEqual({ row: o.row, col: o.col, width: o.width, maxHeight: o.maxHeight }, { row: 1, col: 0, width: 147, maxHeight: 34 });
   assert.equal(measuredAt, 147, "the bottom region is measured in the editor column");
   assert.equal(h.view!.render(147).length, 34);
+});
+
+test("Gentle's status bar under the bottom region is kept clear: the chat ends above it", () => {
+  const terminal = {
+    rows: 40,
+    columns: 200,
+    [GENTLE_SIDEBAR_STATE]: {
+      active: true,
+      ownsHost: () => true,
+      railColumns: 53,
+      parts: new Map([
+        ["header", { render: () => ["", "✿ Gentle Shell", ""] }],
+        ["statusbar", { render: () => ["", "main · gpt", ""] }],
+      ]),
+    },
+  };
+  const h = harness({ tui: { children: [rows(100), rows(5)], terminal } });
+  h.chat.toggle(h.ctx);
+  const o = h.overlayOptions!();
+  assert.deepEqual([o.row, o.width, o.maxHeight], [3, 147, 29], "40 - 3 header - 3 status bar - 5 bottom region");
+});
+
+test("the view is created with a live reading of Gentle's card style", () => {
+  let style: (() => CardStyle) | undefined;
+  const terminal = { rows: 40, columns: 80, [GENTLE_SIDEBAR_STATE]: { active: false, parts: new Map() } };
+  const h = harness({
+    tui: { terminal },
+    createView: (_theme, cardStyle) => ((style = cardStyle), new ChatView({ ...deps, renderLines: (items, width, expanded) => renderChatRows(items, width, deps, { expanded }) })),
+  });
+  h.chat.toggle(h.ctx);
+  const g = globalThis as Record<symbol, unknown>;
+  const before = g[GENTLE_CARD_STYLE];
+  try {
+    g[GENTLE_CARD_STYLE] = "neon";
+    assert.equal(style?.(), "neon");
+    g[GENTLE_CARD_STYLE] = "float";
+    assert.equal(style?.(), "float");
+    delete (terminal as Record<symbol, unknown>)[GENTLE_SIDEBAR_STATE];
+    assert.equal(style?.(), "plain");
+  } finally {
+    if (before === undefined) delete g[GENTLE_CARD_STYLE];
+    else g[GENTLE_CARD_STYLE] = before;
+  }
 });
 
 test("sizing follows the live bottom region and the regular-mode transcript", () => {
@@ -360,4 +406,71 @@ test("scrolled up by wheel during a working turn, new output and Pi's following 
   pi.following = true;
   pi.top += 20;
   assert.doesNotMatch(frame()[0]!, /more/);
+});
+
+// --- Pi's own layout (fullscreen): the chat covers exactly the transcript viewport ---
+
+const SV = { kind: "scroll-view" };
+const box = (rect: { x: number; y: number; width: number; height: number }, children: unknown[] = [], scrollView?: unknown) => ({ rect, clip: rect, children, ...(scrollView ? { scrollView } : {}) });
+const frameWith = (viewport: { x: number; y: number; width: number; height: number }, nest = false) => {
+  const sv = box(viewport, [], SV);
+  return { root: box({ x: 0, y: 0, width: 200, height: 40 }, [nest ? box({ x: 0, y: 0, width: 200, height: 40 }, [box({ x: 0, y: 0, width: 150, height: 40 }), sv]) : sv]), width: 200, height: 40, primaryScrollView: SV };
+};
+// Gentle insets that would say otherwise: the layout wins.
+const gentleTerminal = () => ({ rows: 40, columns: 200, [GENTLE_SIDEBAR_STATE]: { active: true, ownsHost: () => true, railColumns: 53, parts: new Map([["header", { render: () => ["✿ Gentle Shell", "x"] }]]) } });
+
+test("fullscreen with Pi's layout: the chat takes the transcript viewport's rectangle", () => {
+  const h = harness({ tui: { children: [rows(100), rows(5)], terminal: gentleTerminal(), currentLayout: frameWith({ x: 0, y: 3, width: 147, height: 30 }) } as Partial<TuiLike> });
+  h.chat.toggle(h.ctx);
+  const o = h.overlayOptions!();
+  assert.deepEqual([o.row, o.col, o.width, o.maxHeight], [3, 0, 147, 30]);
+  assert.equal(h.view!.targetHeight, 30);
+});
+
+test("Pi's layout: a nested viewport box is found, its column kept", () => {
+  const h = harness({ tui: { terminal: gentleTerminal(), currentLayout: frameWith({ x: 2, y: 0, width: 140, height: 25 }, true) } as Partial<TuiLike> });
+  h.chat.toggle(h.ctx);
+  const o = h.overlayOptions!();
+  assert.deepEqual([o.row, o.col, o.width, o.maxHeight], [0, 2, 140, 25]);
+});
+
+test("Pi's layout: missing, malformed or out-of-range frames fall back to Gentle's insets", () => {
+  const bad: unknown[] = [
+    undefined,
+    {},
+    { root: null, primaryScrollView: SV },
+    { root: box({ x: 0, y: 0, width: 200, height: 40 }), primaryScrollView: undefined },
+    frameWith({ x: 0, y: 3, width: 147, height: 30 }).root, // no primaryScrollView
+    { ...frameWith({ x: 0, y: 3, width: 147, height: 30 }), primaryScrollView: { other: true } },
+    frameWith({ x: 0, y: 3.5, width: 147, height: 30 }),
+    frameWith({ x: 0, y: 3, width: 9, height: 30 }),
+    frameWith({ x: 0, y: 3, width: 147, height: 2 }),
+    frameWith({ x: 0, y: 20, width: 147, height: 30 }),
+    frameWith({ x: 100, y: 3, width: 147, height: 30 }),
+    { root: { get children() { throw new Error("boom"); }, rect: {} }, primaryScrollView: SV },
+  ];
+  for (const [i, currentLayout] of bad.entries()) {
+    const h = harness({ tui: { children: [rows(100), rows(5)], terminal: gentleTerminal(), currentLayout } as Partial<TuiLike> });
+    h.chat.toggle(h.ctx);
+    const o = h.overlayOptions!();
+    assert.deepEqual([o.row, o.col, o.width, o.maxHeight], [2, 0, 147, 33], `frame ${i}`);
+  }
+});
+
+test("Pi's layout is read in fullscreen only", () => {
+  const h = harness({ tui: { mode: "regular", children: [rows(6), rows(10)], currentLayout: frameWith({ x: 0, y: 3, width: 147, height: 30 }) } as Partial<TuiLike> });
+  h.chat.toggle(h.ctx);
+  const o = h.overlayOptions!();
+  assert.deepEqual([o.row, o.col, o.width, o.maxHeight], [0, 0, "100%", 6]);
+});
+
+test("Pi's layout: a new frame (resize) moves the overlay through the same options object", () => {
+  const tui = { children: [rows(100), rows(5)], terminal: gentleTerminal(), currentLayout: frameWith({ x: 0, y: 3, width: 147, height: 30 }) };
+  const h = harness({ tui: tui as Partial<TuiLike> });
+  h.chat.toggle(h.ctx);
+  const o = h.overlayOptions!();
+  assert.ok((o.visible as () => boolean)());
+  (h.tui as unknown as { currentLayout: unknown }).currentLayout = frameWith({ x: 0, y: 1, width: 100, height: 20 });
+  assert.ok((o.visible as () => boolean)());
+  assert.deepEqual([o.row, o.col, o.width, o.maxHeight], [1, 0, 100, 20]);
 });

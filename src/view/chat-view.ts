@@ -35,6 +35,8 @@ export interface ChatViewDeps {
   bg?(token: string, text: string): string;
   /** `line` with columns [from, to) drawn as selected, keeping the rest's styles. */
   highlight?(line: string, from: number, to: number): string;
+  /** What the rows look like beyond the items (Gentle's card style): a change redraws them. */
+  look?(): string;
 }
 
 /** A cell of the chat: line index in the chat's own lines, and visible column. */
@@ -75,6 +77,7 @@ export class ChatView {
     | {
         width: number;
         version: number;
+        look: string | undefined;
         lines: string[];
         targets: (string | undefined)[];
         turns: (number | undefined)[];
@@ -421,7 +424,8 @@ export class ChatView {
 
   private lines(width: number): string[] {
     const old = this.cache;
-    if (old?.width !== width || old.version !== this.version) {
+    const look = this.deps.look?.();
+    if (old?.width !== width || old.version !== this.version || old.look !== look) {
       // Read before rendering: a renderer may update the previous rows in place.
       const oldLength = old?.lines.length ?? 0;
       const rendered = this.deps.renderLines(this.items, width, (key) => this.isExpanded(key), this.expansion);
@@ -434,7 +438,7 @@ export class ChatView {
       if (old !== undefined && old.width === width && this.offset > 0) {
         this.offset = Math.max(0, this.offset + lines.length - oldLength);
       }
-      this.cache = { width, version: this.version, lines, targets, turns, sticky, images, framed };
+      this.cache = { width, version: this.version, look, lines, targets, turns, sticky, images, framed };
     }
     return this.cache!.lines;
   }

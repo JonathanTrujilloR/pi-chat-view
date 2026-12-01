@@ -14,7 +14,7 @@ export default function chatView(pi: ExtensionAPI): void {
   // `chat` and `live` refer to each other: the feed rebuilds the open chat, the chat reads the feed.
   const live = createLiveFeed({ isOpen: () => chat.isOpen(), refresh: () => chat.refresh() });
   const chat = createChatToggle({
-    createView: (theme) => createPiChatView(theme as Theme),
+    createView: (theme, cardStyle) => createPiChatView(theme as Theme, cardStyle),
     matchesKey: (data, key) => matchesKey(data, key as Parameters<typeof matchesKey>[1]),
     liveOptions: (branch) => liveOptions(live.state, branch),
     onClose: () => live.stop(),

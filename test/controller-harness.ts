@@ -15,7 +15,7 @@ export interface CustomCall {
   unfocused: number;
 }
 
-export function harness(opts: { mode?: string; tui?: Partial<TuiLike>; matches?: (data: string, id: string) => boolean; live?: ControllerDeps["liveOptions"]; onClose?: () => void; imageModal?: ControllerDeps["imageModal"] } = {}) {
+export function harness(opts: { mode?: string; tui?: Partial<TuiLike>; matches?: (data: string, id: string) => boolean; live?: ControllerDeps["liveOptions"]; onClose?: () => void; imageModal?: ControllerDeps["imageModal"]; createView?: ControllerDeps["createView"] } = {}) {
   const notices: [string, string | undefined][] = [];
   const handlers: ((data: string) => { consume?: boolean } | undefined)[] = [];
   let unsubscribed = 0;
@@ -70,7 +70,7 @@ export function harness(opts: { mode?: string; tui?: Partial<TuiLike>; matches?:
     },
   };
   const chat = createChatToggle({
-    createView: () => new ChatView({ ...deps, renderLines: (items, width, expanded) => renderChatRows(items, width, deps, { expanded }) }),
+    createView: opts.createView ?? (() => new ChatView({ ...deps, renderLines: (items, width, expanded) => renderChatRows(items, width, deps, { expanded }) })),
     matchesKey: (data, key) => data === key,
     liveOptions: opts.live,
     onClose: opts.onClose,

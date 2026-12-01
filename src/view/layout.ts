@@ -63,3 +63,60 @@ export function measureBottom(children: readonly Renderable[] | undefined, width
   for (const child of children.slice(1)) rows += child.render(width).length;
   return rows;
 }
+
+/** A screen rectangle in cells. */
+export interface ScreenRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** Narrower than this, Pi's viewport box is not trusted for the chat. */
+const MIN_VIEWPORT_COLUMNS = 10;
+/** Bounds on the walk over Pi's layout tree: it is a handful of boxes deep. */
+const MAX_LAYOUT_DEPTH = 32;
+const MAX_LAYOUT_BOXES = 2000;
+
+/** The fields of a pi-tui `LayoutBox` read here. */
+interface LayoutBoxLike {
+  rect?: unknown;
+  scrollView?: unknown;
+  children?: unknown;
+}
+
+const isCell = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0;
+
+/**
+ * The rectangle of Pi's transcript viewport in its last fullscreen frame (`TUI.currentLayout`, pi-tui
+ * layout.js getScrollViewBox): the box whose `scrollView` is the frame's `primaryScrollView`. Everything
+ * Gentle paints (header, rail, status bar) and Pi's bottom region lie outside it by construction.
+ * Duck typed and bounded; anything absent, malformed or off screen is undefined (use the measure instead).
+ */
+export function viewportRect(frame: unknown, columns: number, rows: number): ScreenRect | undefined {
+  try {
+    if (typeof frame !== "object" || frame === null) return undefined;
+    const { root, primaryScrollView } = frame as { root?: unknown; primaryScrollView?: unknown };
+    if (primaryScrollView === undefined || primaryScrollView === null) return undefined;
+    let seen = 0;
+    const visit = (box: unknown, depth: number): LayoutBoxLike | undefined => {
+      if (typeof box !== "object" || box === null || depth > MAX_LAYOUT_DEPTH || ++seen > MAX_LAYOUT_BOXES) return undefined;
+      const b = box as LayoutBoxLike;
+      if (b.scrollView === primaryScrollView) return b;
+      if (!Array.isArray(b.children)) return undefined;
+      for (const child of b.children) {
+        const hit = visit(child, depth + 1);
+        if (hit !== undefined) return hit;
+      }
+      return undefined;
+    };
+    const rect = visit(root, 0)?.rect;
+    if (typeof rect !== "object" || rect === null) return undefined;
+    const { x, y, width, height } = rect as Record<string, unknown>;
+    if (!isCell(x) || !isCell(y) || !isCell(width) || !isCell(height)) return undefined;
+    if (width < MIN_VIEWPORT_COLUMNS || height < MIN_CHAT_ROWS || x + width > columns || y + height > rows) return undefined;
+    return { x, y, width, height };
+  } catch {
+    return undefined;
+  }
+}

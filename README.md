@@ -111,7 +111,10 @@ Esc+; Ghostty: `macos-option-as-alt = true`), or just type `/chat`.
 On [Gentle Shell](https://github.com/Gentleman-Programming/gentle-shell) the chat also fits Gentle's layout and
 speaks its language. Nothing to configure; without Gentle these parts simply stay off.
 
-- It sits below Gentle's header and left of its Status rail, and follows them when you resize or zoom.
+- It sits below Gentle's header, above its status bar and left of its Status rail, and follows them when you
+  resize or zoom.
+- Open cards, notices and questions follow the card style you chose in Gentle: the rounded `neon` frame or the
+  tinted `float` panel. Switching it in Gentle redraws the chat; closed one-line rows stay as they are.
 - Gentle's tools look the way Gentle draws them: `🌹 rdd inspect · ready` (review steps, with Gentle's summary when
   opened), `λ code …`, `❀  todo write`, `❀  agent result …`.
 - Its notices keep their labels: `⧗ Background job · CI · exited 0 after 5m 43s`, `⧗ Monitor · …`,

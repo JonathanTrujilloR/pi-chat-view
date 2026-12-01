@@ -4,6 +4,7 @@
 // plain-text stand-ins and this file never imports Pi.
 
 import type { ChatItem, ChatToolStatus } from "../model/items.ts";
+import type { CardStyle } from "./gentle-insets.ts";
 import { earlierLabel, failedLabel, groupRuns, isLive, LIVE_TAIL, runSummary, shortPath, standsAlone, stepLine } from "../model/group.ts";
 
 export interface RenderDeps {
@@ -44,7 +45,14 @@ export interface RenderOptions {
    * returned `ChatRows` is then the previous one, updated in place.
    */
   expansionVersion?: number;
+  /**
+   * How open cards, labelled notices and questions are framed (S26): "plain" (default) is the chat's own
+   * look; with Gentle, its "neon" frame or "float" panel. Part of the cache key: a switch redraws.
+   */
+  cardStyle?: CardStyle;
 }
+
+export type { CardStyle };
 
 /** The last render, kept so the next one can start where the items first differ. */
 interface LastRender {
@@ -86,6 +94,8 @@ interface GroupRows {
  */
 export interface RowsCache {
   width: number;
+  /** The card style the rows were drawn in. */
+  style?: CardStyle;
   groups: Map<string, GroupRows>;
   max: number;
   /** Groups drawn and reused by the last render (for tests and the bench). */
@@ -258,6 +268,21 @@ const GLYPHS: Record<ChatToolStatus, [string, string]> = {
   failed: ["✗", "error"],
   denied: ["⊘", "warning"],
 };
+
+/** A card's tone, as Gentle's cards have them (lib/shell-card.ts). */
+type Tone = "info" | "success" | "warning" | "error";
+/** A tool's status as a card tone. */
+const STATUS_TONE: Record<ChatToolStatus, Tone> = { running: "warning", done: "success", failed: "error", denied: "error" };
+/** Neon frame and title tokens by tone: info keeps the plain border and an accent title. */
+const FRAME_TOKEN: Record<Tone, string> = { info: "border", success: "success", warning: "warning", error: "error" };
+const TITLE_TOKEN: Record<Tone, string> = { info: "accent", success: "success", warning: "warning", error: "error" };
+/** Float panel backgrounds by tone. */
+const FLOAT_BG: Record<Tone, string> = { info: "toolSuccessBg", success: "toolSuccessBg", warning: "toolPendingBg", error: "toolErrorBg" };
+/** Narrower than this a float card is drawn as the neon frame, as Gentle does. */
+const FLOAT_MIN_WIDTH = 10;
+const BG_RESET = "\x1b[49m";
+/** Full and background resets: a float row re-opens its background after each. */
+const BG_CLEARING = /\x1b\[(?:0|49)?m/g;
 
 const pad2 = (n: number) => String(n).padStart(2, "0");
 
@@ -595,6 +620,69 @@ export function renderChatRows(items: readonly ChatItem[], width: number, deps: 
     return [...rows, ...more(total - kept.length, "  "), { line: fg("dim", "⌄ Show fewer"), target: allKey }];
   };
 
+  const style: CardStyle = opts.cardStyle ?? "plain";
+  /** Background openers by token, read once per render: a float row re-arms its background after resets. */
+  const openers = new Map<string, string | undefined>();
+  const surface = (token: string, row: string): string => {
+    let open = openers.get(token);
+    if (!openers.has(token)) {
+      const painted = bg(token, "");
+      open = painted.endsWith(BG_RESET) ? painted.slice(0, -BG_RESET.length) : undefined;
+      openers.set(token, open);
+    }
+    return open === undefined ? bg(token, row) : `${open}${row.replace(BG_CLEARING, (reset) => reset + open)}${BG_RESET}`;
+  };
+
+  /**
+   * A framed card from `indent` to the right edge: `title` (styled) on its toggle row, then `body`
+   * (content rows, at most `span - 4` columns; "rule" sets a section apart). Plain: the chat's own
+   * muted box. Neon: Gentle's rounded frame in the tone. Float: Gentle's "▎" panel on the tone's
+   * background, a blank row above the heading and after it. Every row is `framed`.
+   */
+  const card = (indent: string, tone: Tone, title: string, body: (Row | "rule")[], target: string): Row[] => {
+    const span = Math.max(4, w - indent.length);
+    const room = Math.max(1, span - 4);
+    const kind = style === "float" && span < FLOAT_MIN_WIDTH ? "neon" : style;
+    const border = (text: string) => fg(kind === "plain" ? "borderMuted" : FRAME_TOKEN[tone], text);
+    const fitted = (content: string) => {
+      const cut = visibleWidth(content) > room ? truncate(content, room) : content;
+      return cut + " ".repeat(Math.max(0, room - visibleWidth(cut)));
+    };
+    // Image rows keep their fallback in the same frame.
+    const framedRow = (r: Row, line: (content: string) => string): Row => ({
+      ...r,
+      line: line(r.line),
+      ...(r.image === undefined ? {} : { image: { ...r.image, fallback: r.image.fallback.map(line) } }),
+    });
+    const rows: Row[] = [];
+    if (kind === "float") {
+      const paint = (row: string) => `${indent}${surface(FLOAT_BG[tone], row)}`;
+      const bar = border("▎");
+      const line = (content: string) => paint(`${bar} ${fitted(content)}  `);
+      const blank = { line: paint(bar + " ".repeat(span - 1)) };
+      const head = visibleWidth(title) > span - 2 ? truncate(title, span - 2) : title;
+      // The blank row above the heading sits where the closed row was clicked: it closes the card too.
+      rows.push({ ...blank, target }, { line: paint(`${bar} ${head}${" ".repeat(Math.max(0, span - 2 - visibleWidth(head)))}`), target });
+      if (body.length > 0) rows.push(blank);
+      for (const r of body) rows.push(r === "rule" ? blank : framedRow(r, line));
+      rows.push(blank);
+    } else {
+      const lead = kind === "plain" ? "╭ " : "╭─ ";
+      const most = Math.max(1, span - 5);
+      const head = visibleWidth(title) > most ? truncate(title, most) : title;
+      const dashes = Math.max(0, span - lead.length - 2 - visibleWidth(head));
+      const line = (content: string) => `${indent}${border("│ ")}${fitted(content)}${border(" │")}`;
+      const rule = (left: string, right: string) => ({ line: `${indent}${border(`${left}${"─".repeat(span - 2)}${right}`)}` });
+      rows.push({ line: `${indent}${border(lead)}${head} ${border(`${"─".repeat(dashes)}╮`)}`, target });
+      for (const r of body) rows.push(r === "rule" ? rule("├", "┤") : framedRow(r, line));
+      rows.push(rule("╰", "╯"));
+    }
+    return rows.map((r) => ({ ...r, framed: true as const }));
+  };
+
+  /** A Gentle card title: "<glyph> <name>" in the tone's title colour, then `extra` (already styled). */
+  const gentleTitle = (tone: Tone, text: string, extra = "") => `${fg(TITLE_TOKEN[tone], text)}${extra}`;
+
   /**
    * A tool call: its one-line row, or open (a click on it), its card in a rounded box from
    * `indent` to the right edge. The top border is the card's toggle.
@@ -602,36 +690,26 @@ export function renderChatRows(items: readonly ChatItem[], width: number, deps: 
   const toolStep = (item: ToolItem, indent: string): Row[] => {
     const target = cardKey(item.id);
     if (!open(target)) return [{ line: `${indent}${toolRow(item)}`, target }];
-    const border = (text: string) => fg("borderMuted", text);
-    const span = Math.max(4, w - indent.length);
-    const room = Math.max(1, span - 4);
+    const room = Math.max(1, Math.max(4, w - indent.length) - 4);
     const [glyph, token] = GLYPHS[item.status];
     const call = item.tool;
     // A badge card is titled like its closed row ("🌹 rdd inspect"), not by its family's name.
     const name = call.kind === "other" && call.badge !== undefined ? stepLine(call).verb : label(call);
-    let title = `${fg(token, glyph)} ${deps.bold(name)}`;
-    if (call.kind === "execute" && call.exitCode !== undefined && call.exitCode !== 0) title += fg("dim", ` · exit ${call.exitCode}`);
-    if (visibleWidth(title) > Math.max(1, span - 5)) title = truncate(title, Math.max(1, span - 5));
-    const dashes = Math.max(0, span - 4 - visibleWidth(title));
-    const line = (content: string) => {
-      const fitted = visibleWidth(content) > room ? truncate(content, room) : content;
-      return `${indent}${border("│ ")}${fitted}${" ".repeat(Math.max(0, room - visibleWidth(fitted)))}${border(" │")}`;
-    };
-    const rule = (left: string, right: string) => `${indent}${border(`${left}${"─".repeat(span - 2)}${right}`)}`;
-    const rows: Row[] = [{ line: `${indent}${border("╭ ")}${title} ${border(`${"─".repeat(dashes)}╮`)}`, target }];
-    rows.push(...cardBody(call, room).map((r) => ({ line: line(r.line) })));
+    const exit = call.kind === "execute" && call.exitCode !== undefined && call.exitCode !== 0 ? fg("dim", ` · exit ${call.exitCode}`) : "";
+    const tone = STATUS_TONE[item.status];
+    const title = style === "plain" ? `${fg(token, glyph)} ${deps.bold(name)}${exit}` : gentleTitle(tone, `${glyph} ${name}`, exit);
+    const body: (Row | "rule")[] = [...cardBody(call, room)];
     // Drawn inside the box when the terminal can; otherwise say where they are.
     if (call.images) {
       const marker = (n: number) => {
         const where = n === 1 ? "alt+c shows it in Terminal" : "alt+c shows them in Terminal";
-        return hanging(`${imagesLabel(n)} — ${where}`, room, "", "dim").map((r) => line(r.line));
+        return hanging(`${imagesLabel(n)} — ${where}`, room, "", "dim").map((r) => r.line);
       };
-      rows.push(...imageRows(call.imageData, call.images, CARD_IMAGE_CELLS, room, line, marker));
+      body.push(...imageRows(call.imageData, call.images, CARD_IMAGE_CELLS, room, (row) => row, marker));
     }
     const output = outputRows(item, room);
-    if (output.length > 0) rows.push({ line: rule("├", "┤") }, ...output.map((r) => ({ line: line(r.line), target: r.target })));
-    rows.push({ line: rule("╰", "╯") });
-    return rows.map((r) => ({ ...r, framed: true as const }));
+    if (output.length > 0) body.push("rule", ...output);
+    return card(indent, tone, title, body, target);
   };
 
   /** A step of a run. `card`: a tool step may open into its card (single rows and open runs). */
@@ -645,7 +723,7 @@ export function renderChatRows(items: readonly ChatItem[], width: number, deps: 
         : [];
 
   /** A question the agent asked: its text, each option, and the answer once there is one. */
-  const question = (item: ToolItem): string[] => {
+  const question = (item: ToolItem, width = w): string[] => {
     const call = item.tool;
     if (call.kind !== "question") return [toolRow(item)];
     const [glyph, token] = GLYPHS[item.status];
@@ -655,7 +733,7 @@ export function renderChatRows(items: readonly ChatItem[], width: number, deps: 
     const chosen = call.chosen;
     call.questions.forEach((q, i) => {
       const text = q.header === undefined ? q.question : `${q.header}: ${q.question}`;
-      for (const l of deps.wrap(text, Math.max(1, w - 2))) lines.push(`  ${l}`);
+      for (const l of deps.wrap(text, Math.max(1, width - 2))) lines.push(`  ${l}`);
       const picked = chosen?.[i] ?? [];
       for (const o of q.options) {
         const desc = o.description === undefined ? "" : fg("dim", ` — ${collapse(o.description)}`);
@@ -683,7 +761,12 @@ export function renderChatRows(items: readonly ChatItem[], width: number, deps: 
     const waiting = item.status === "running";
     if (!waiting && !refused && (answer === undefined || answer === "")) return plain(lines);
     const target = cardKey(item.id);
-    if (open(target)) return [{ line: `${fg("dim", "⌄")} ${lines[0]!}`, target }, ...plain(lines.slice(1))];
+    if (open(target)) {
+      if (style === "plain" || call.kind !== "question") return [{ line: `${fg("dim", "⌄")} ${lines[0]!}`, target }, ...plain(lines.slice(1))];
+      const tone = STATUS_TONE[item.status];
+      const room = Math.max(1, Math.max(4, w) - 4);
+      return card("", tone, gentleTitle(tone, `${GLYPHS[item.status][0]} ${stepLine(call).verb}`), plain(question(item, room).slice(1)), target);
+    }
     const said = waiting
       ? fg("dim", "waiting for your answer below")
       : refused
@@ -771,6 +854,12 @@ export function renderChatRows(items: readonly ChatItem[], width: number, deps: 
           const title = visibleWidth(`${head} ${item.title}`) > w ? truncate(`${head} ${item.title}`, w) : `${head} ${item.title}`;
           const rows: Row[] = [{ line: paint(title, tone), target }];
           if (!open(target)) return rows;
+          if (style !== "plain") {
+            const cardTone: Tone = item.error ? "error" : "info";
+            const room = Math.max(1, Math.max(4, w) - 4);
+            const body = item.text.split("\n").flatMap((l) => deps.wrap(l, room));
+            return card("", cardTone, gentleTitle(cardTone, item.title), plain(body), target);
+          }
           for (const l of item.text.split("\n").flatMap((l) => deps.wrap(l, Math.max(1, w - 2)))) rows.push({ line: fg("dim", `  ${l}`) });
           return rows;
         }
@@ -781,6 +870,14 @@ export function renderChatRows(items: readonly ChatItem[], width: number, deps: 
           // pi-tui's truncate already ends in "…" (before its closing style codes); add one only when it did not.
           const cut = truncate(`› ${one}`, Math.max(1, w - 1));
           return [{ line: paint(/…(\x1b\[[0-9;]*m)*$/.test(cut) ? cut : `${cut}…`, "dim"), target }];
+        }
+        // With Gentle, an open labelled notice is a card titled by its label, the rest of the text below.
+        if (style !== "plain" && item.label !== undefined) {
+          const room = Math.max(1, Math.max(4, w) - 4);
+          const text = item.text.trim();
+          const rest = text.startsWith(item.label) ? text.slice(item.label.length).replace(/^\s*·\s*/, "") : text;
+          const body = rest === "" ? [] : rest.split("\n").flatMap((l) => deps.wrap(l, room));
+          return card("", "info", gentleTitle("info", item.label), plain(body), target);
         }
         // Open: the whole text, wrapped, its first row carrying the "⌄" toggle so nothing is drawn twice.
         const body = item.text.trim().split("\n").flatMap((l) => deps.wrap(l, Math.max(1, w - 2)));
@@ -797,9 +894,10 @@ export function renderChatRows(items: readonly ChatItem[], width: number, deps: 
 
   const cache = opts.cache;
   if (cache !== undefined) {
-    if (cache.width !== w) {
+    if (cache.width !== w || cache.style !== style) {
       cache.clear();
       cache.width = w;
+      cache.style = style;
     }
     cache.drawn = 0;
     cache.reused = 0;
