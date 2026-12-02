@@ -1,6 +1,7 @@
-// Focus view (S28): only the conversation. Your messages, replies, questions and serious errors stay;
-// thinking, tool steps and other notices go, and where tool calls were hidden one dim marker says how
-// many and how long ("· 12 steps · 4m ·"), or "· working · N steps ·" while the agent is still at it.
+// Focus view (S28, S29): only the conversation. Per turn your message, its questions and serious errors,
+// and only its last reply stay; thinking, tool steps, progress notes and other notices go, and one dim
+// marker says how many calls were hidden and how long ("· 12 steps · 4m ·"), or "· working · N steps ·"
+// while the agent is still at it.
 //
 // Pure: the same items in, the shown ones (same objects) plus marker items out, so the renderer's
 // caches keep working by identity.
@@ -30,12 +31,17 @@ function shown(item: ChatItem): boolean {
   }
 }
 
-/** The marker text for a hidden span, or undefined when nothing worth a marker was hidden. */
-function markerText(span: readonly ChatItem[], trailing: boolean): string | undefined {
-  const tools = span.filter((i): i is Extract<ChatItem, { kind: "tool" }> => i.kind === "tool");
+type Tool = Extract<ChatItem, { kind: "tool" }>;
+
+/**
+ * The marker text for a turn (S29), or undefined when it needs none: "· N steps · 4m ·" for every hidden
+ * call of the turn, "· working · N steps ·" while the last turn is still under way.
+ */
+function markerText(turn: readonly ChatItem[], live: boolean): string | undefined {
+  const tools = turn.filter((i): i is Tool => i.kind === "tool" && !shown(i));
   const n = tools.length;
   const steps = `${n} step${n === 1 ? "" : "s"}`;
-  const working = trailing && span.some((i) => (i.kind === "tool" && i.status === "running") || ("partial" in i && i.partial === true));
+  const working = live && turn.some((i) => (i.kind === "tool" && i.status === "running") || ("partial" in i && i.partial === true));
   if (working) return n === 0 ? "· working ·" : `· working · ${steps} ·`;
   if (n === 0) return undefined;
   const ms = (iso: string | undefined) => (iso === undefined ? NaN : Date.parse(iso));
@@ -45,25 +51,27 @@ function markerText(span: readonly ChatItem[], trailing: boolean): string | unde
   return took === undefined ? `· ${steps} ·` : `· ${steps} · ${took} ·`;
 }
 
-/** Markers by the first hidden item of their span: the same span gives the same object, so it is cached by identity. */
+/** Markers by their turn's first item: the same turn gives the same object, so it is cached by identity. */
 const markers = new WeakMap<ChatItem, Extract<ChatItem, { kind: "notice" }>>();
 
 /** The last call's input and output, so a live rebuild reads only what changed (see `focusItems`). */
 export interface FocusMemo {
   input: readonly ChatItem[];
   output: ChatItem[];
-  /** Per shown item: its index in `input`, and the output's length once it was added. */
-  shownAt: number[];
+  /** Per turn: its first item's index in `input`, and the output's length before it. */
+  turnAt: number[];
   outAt: number[];
 }
 
 /**
- * The items as the focus view shows them. With `memo`, everything up to the last shown item before the
- * first item that changed is kept from the previous call: the spans before it are closed and cannot change.
+ * The items as the focus view shows them (S29). Per turn (one of your messages up to the next): your
+ * message; the questions, stops, failed jobs and compaction marks in it, in order; one marker for the
+ * turn's hidden calls; and only the turn's last reply, the progress notes before it hidden. With `memo`,
+ * the turns before the one the first changed item touches are kept from the previous call: they are closed.
  */
 export function focusItems(items: readonly ChatItem[], memo?: { focusMemo?: FocusMemo }): ChatItem[] {
   let out: ChatItem[] = [];
-  let shownAt: number[] = [];
+  let turnAt: number[] = [];
   let outAt: number[] = [];
   let from = 0;
   const last = memo?.focusMemo;
@@ -71,42 +79,45 @@ export function focusItems(items: readonly ChatItem[], memo?: { focusMemo?: Focu
     const n = Math.min(items.length, last.input.length);
     let p = 0;
     while (p < n && items[p] === last.input[p]) p++;
-    let k = last.shownAt.length;
-    while (k > 0 && last.shownAt[k - 1]! >= p) k--;
+    // The turn that holds `p`, or ends there (it may stop being the last), is redone with all after it.
+    let k = last.turnAt.length;
+    while (k > 0 && last.turnAt[k - 1]! >= p) k--;
     if (k > 0) {
-      from = last.shownAt[k - 1]! + 1;
+      from = last.turnAt[k - 1]!;
       out = last.output.slice(0, last.outAt[k - 1]!);
-      shownAt = last.shownAt.slice(0, k);
-      outAt = last.outAt.slice(0, k);
+      turnAt = last.turnAt.slice(0, k - 1);
+      outAt = last.outAt.slice(0, k - 1);
     }
   }
-  let span: ChatItem[] = [];
-  const flush = (trailing: boolean) => {
-    if (span.length === 0) return;
-    const text = markerText(span, trailing);
-    const first = span[0]!;
-    span = [];
-    if (text === undefined) return;
-    let marker = markers.get(first);
-    if (marker?.text !== text) {
-      marker = { id: `${FOCUS_MARKER}${first.id}`, kind: "notice", text };
-      markers.set(first, marker);
-    }
-    out.push(marker);
-  };
-  for (let i = from; i < items.length; i++) {
-    const item = items[i]!;
-    if (!shown(item)) {
-      span.push(item);
-      continue;
-    }
-    flush(false);
-    out.push(item);
-    shownAt.push(i);
+  const turn = (start: number, end: number) => {
+    turnAt.push(start);
     outAt.push(out.length);
+    const span = items.slice(start, end);
+    let reply: ChatItem | undefined;
+    for (const item of span) {
+      if (item.kind === "reply") reply = item;
+      else if (shown(item)) out.push(item);
+    }
+    const text = markerText(span, end === items.length);
+    if (text !== undefined) {
+      const first = span[0]!;
+      let marker = markers.get(first);
+      if (marker?.text !== text) {
+        marker = { id: `${FOCUS_MARKER}${first.id}`, kind: "notice", text };
+        markers.set(first, marker);
+      }
+      out.push(marker);
+    }
+    if (reply !== undefined) out.push(reply);
+  };
+  let start = from;
+  for (let i = from + 1; i < items.length; i++) {
+    if (items[i]!.kind !== "user") continue;
+    turn(start, i);
+    start = i;
   }
-  flush(true);
-  if (memo !== undefined) memo.focusMemo = { input: items, output: out, shownAt, outAt };
+  if (start < items.length) turn(start, items.length);
+  if (memo !== undefined) memo.focusMemo = { input: items, output: out, turnAt, outAt };
   // A copy: the renderer keeps the returned array, and the next call must not change it.
   return memo === undefined ? out : out.slice();
 }

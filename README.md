@@ -110,10 +110,11 @@ Esc+; Ghostty: `macos-option-as-alt = true`), or just type `/chat`.
 ## Focus view
 
 Press `ctrl+f` while the chat is open (or type `/chat focus`) to see only the conversation: your messages, the
-replies, the questions and serious errors (a turn that stopped with an error, a failed background job). Thinking,
-tool steps and other notices are hidden; where steps were, one dim line says how many and how long
-(`· 12 steps · 4m ·`), and `· working · 3 steps ·` while the agent is at it. `ctrl+f` again (or `/chat full`) brings
-everything back. The chat remembers your choice across reloads and restarts (in `pi-chat-view.json`, in Pi's agent folder).
+questions and serious errors (a turn that stopped with an error, a failed background job), and only the agent's last
+reply for each of your messages. Thinking, tool steps, the agent's progress notes along the way and other notices are
+hidden; before that last reply one dim line says how many steps the whole turn took and how long
+(`· 14 steps · 3m ·`). While the agent is at it the line reads `· working · 3 steps ·` and the newest reply so far
+shows, streaming in. `ctrl+f` again (or `/chat full`) brings everything back. The chat remembers your choice across reloads and restarts (in `pi-chat-view.json`, in Pi's agent folder).
 
 ## With Gentle Shell
 

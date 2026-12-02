@@ -1,4 +1,4 @@
-// Focus view (S28): only the conversation, with a dim marker where work was hidden.
+// Focus view (S28, S29): only the conversation, one dim marker per turn and only its final reply.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import type { ChatItem } from "../src/model/items.ts";
 import { ChatView, FOCUS_HEADER, MARGIN } from "../src/view/chat-view.ts";
 import { createRowsCache, renderChatRows, type ChatRows } from "../src/view/render.ts";
+import { focusItems, type FocusMemo } from "../src/view/focus.ts";
 import { syntheticSession } from "../bench/session.ts";
 import { itemsFromEntries } from "../src/model/items.ts";
 import { deps, strip, viewDeps } from "./fake-deps.ts";
@@ -55,7 +56,7 @@ test("focus hides thinking, steps, badges and plain notices; keeps you, replies,
   for (const kept of [/ls -la/, /rdd inspect/, /From other/, /lint/]) assert.match(full, kept);
 });
 
-test("focus marker: hidden tool calls counted, duration first start to last end, singular, none for thinking only", () => {
+test("focus marker: one per turn, every hidden call counted, duration first start to last end, singular", () => {
   const items: ChatItem[] = [
     user("u1", "go"),
     think("t1"),
@@ -66,30 +67,110 @@ test("focus marker: hidden tool calls counted, duration first start to last end,
     cmd("c3", "three"),
     reply("r2", "second"),
     think("t2"),
-    reply("r3", "third"),
     cmd("c4", "quick", "done", at(0), at(0)),
+    cmd("c5", "five"),
+    cmd("c6", "six"),
+    reply("r3", "third"),
+    user("u2", "again"),
+    cmd("c7", "seven", "done", at(0), at(0)),
     reply("r4", "fourth"),
   ];
   const lines = focus(items);
-  assert.deepEqual(markers(lines), ["· 3 steps · 4m 10s ·", "· 1 step ·", "· 1 step ·"]);
-  // Each marker sits between the blocks it stands for, centred and dim.
-  assert.ok(lines.indexOf("· 3 steps · 4m 10s ·") < lines.indexOf("first"));
-  assert.ok(lines.indexOf("· 3 steps · 4m 10s ·") > lines.indexOf("▎ go"));
-  const raw = renderChatRows(items, 60, deps, { focus: true }).lines.find((l) => strip(l).includes("3 steps"))!;
-  assert.match(raw, /^ +<dim>· 3 steps · 4m 10s ·<\/dim>$/);
-  // Between "second" and "third" only thinking was hidden: no marker there.
-  const second = lines.indexOf("second");
-  const third = lines.indexOf("third");
-  assert.equal(markers(lines.slice(second, third)).length, 0);
+  assert.deepEqual(markers(lines), ["· 7 steps · 4m 10s ·", "· 1 step ·"]);
+  // Only the last reply of each turn; the progress notes before it are hidden.
+  for (const gone of ["first", "second"]) assert.equal(lines.includes(gone), false, gone);
+  const at_ = (l: string) => lines.indexOf(l);
+  assert.ok(at_("▎ go") < at_("· 7 steps · 4m 10s ·"));
+  assert.ok(at_("· 7 steps · 4m 10s ·") < at_("third"));
+  assert.ok(at_("third") < at_("▎ again"));
+  assert.ok(at_("▎ again") < at_("· 1 step ·"));
+  assert.ok(at_("· 1 step ·") < at_("fourth"));
+  const raw = renderChatRows(items, 60, deps, { focus: true }).lines.find((l) => strip(l).includes("7 steps"))!;
+  assert.match(raw, /^ +<dim>· 7 steps · 4m 10s ·<\/dim>$/);
 });
 
-test("focus live: the trailing marker says working and counts up; a streaming reply keeps its cursor", () => {
-  const base: ChatItem[] = [user("u1", "go"), cmd("c1", "one", "done", at(0), at(5))];
-  assert.deepEqual(markers(focus([...base, cmd("c2", "two", "running", at(6))])), ["· working · 2 steps ·"]);
-  assert.deepEqual(markers(focus([...base, cmd("c2", "two", "done", at(6), at(7)), cmd("c3", "three", "running", at(8))])), ["· working · 3 steps ·"]);
-  const streaming = focus([...base, cmd("c2", "two", "done", at(6), at(9)), reply("s", "Wor", true)]);
-  assert.deepEqual(markers(streaming), ["· 2 steps · 9s ·"]);
+test("focus turn: 3 replies and 6 tool calls show you, one marker and only the last reply", () => {
+  const items: ChatItem[] = [
+    user("u1", "build it"),
+    cmd("c1", "a", "done", at(0), at(5)),
+    cmd("c2", "b", "done", at(6), at(10)),
+    reply("r1", "note one"),
+    cmd("c3", "c", "done", at(11), at(20)),
+    cmd("c4", "d", "done", at(21), at(30)),
+    reply("r2", "note two"),
+    cmd("c5", "e", "done", at(31), at(40)),
+    cmd("c6", "f", "done", at(41), at(50)),
+    reply("r3", "all done"),
+  ];
+  const lines = focus(items).filter((l) => l !== "");
+  assert.deepEqual(markers(lines), ["· 6 steps · 50s ·"]);
+  assert.equal(lines.some((l) => /note one|note two/.test(l)), false);
+  assert.ok(lines.indexOf("▎ build it") < lines.indexOf("· 6 steps · 50s ·"));
+  assert.equal(lines[lines.length - 1], "all done");
+  assert.equal(lines[lines.length - 2], "· 6 steps · 50s ·", "the marker sits just before the final reply");
+});
+
+test("focus turn: questions and stop errors mid-turn stay, in order, before the marker and the final reply", () => {
+  const items: ChatItem[] = [
+    user("u1", "go"),
+    cmd("c1", "a"),
+    reply("r1", "note"),
+    question("q1", "B"),
+    cmd("c2", "b"),
+    notice("a1:stop", "Request failed: overloaded"),
+    reply("r2", "final"),
+  ];
+  const text = focus(items).join("\n");
+  assert.doesNotMatch(text, /note/);
+  const order = [/▎ go/, /Question · B/, /Request failed: overloaded/, /· 2 steps ·/, /final/].map((re) => text.search(re));
+  assert.ok(order.every((i) => i >= 0), String(order));
+  assert.deepEqual([...order].sort((x, y) => x - y), order);
+});
+
+test("focus turn without tool calls: no marker; only its last reply", () => {
+  const lines = focus([user("u1", "hi"), think("t1"), reply("r1", "hmm"), reply("r2", "hello")]);
+  assert.deepEqual(markers(lines), []);
+  assert.equal(lines.includes("hmm"), false);
+  assert.ok(lines.includes("hello"));
+});
+
+test("focus live: the marker says working and counts up; the latest reply shows, a streaming one with its cursor", () => {
+  const base: ChatItem[] = [user("u1", "go"), cmd("c1", "one", "done", at(0), at(5)), reply("r1", "looking"), cmd("c1b", "two", "done", at(5), at(6))];
+  const running = focus([...base, cmd("c2", "three", "running", at(6))]);
+  assert.deepEqual(markers(running), ["· working · 3 steps ·"]);
+  assert.ok(running.includes("looking"), "the most recent finished reply while a step runs");
+  assert.deepEqual(markers(focus([...base, cmd("c2", "three", "done", at(6), at(7)), cmd("c3", "four", "running", at(8))])), ["· working · 4 steps ·"]);
+  const streaming = focus([...base, cmd("c2", "three", "done", at(6), at(9)), reply("s", "Wor", true)]);
+  assert.deepEqual(markers(streaming), ["· working · 3 steps ·"]);
   assert.ok(streaming.includes("Wor▍"));
+  assert.equal(streaming.includes("looking"), false, "the earlier note goes once a newer reply streams");
+  assert.ok(streaming.indexOf("· working · 3 steps ·") < streaming.indexOf("Wor▍"));
+  // Settled: the final form.
+  assert.deepEqual(markers(focus([...base, cmd("c2", "three", "done", at(6), at(9)), reply("s", "Words")])), ["· 3 steps · 9s ·"]);
+  // Only the last turn is live: an earlier one keeps its final form.
+  assert.deepEqual(markers(focus([...base, reply("r2", "done"), user("u2", "more"), cmd("c9", "x", "running")])), ["· 2 steps · 6s ·", "· working · 1 step ·"]);
+});
+
+test("focus: incremental passes equal a fresh pass across appends, and only the last turn is redone", () => {
+  const items: ChatItem[] = [
+    user("u1", "go"), cmd("c1", "a", "done", at(0), at(3)), reply("r1", "note"), cmd("c2", "b", "done", at(4), at(8)), reply("r2", "end"),
+    user("u2", "next"), cmd("c3", "c", "running", at(9)),
+  ];
+  const memo: { focusMemo?: FocusMemo } = {};
+  for (let n = 1; n <= items.length; n++) {
+    const slice = items.slice(0, n);
+    const kept = focusItems(slice, memo);
+    const fresh = focusItems(slice);
+    assert.deepEqual(kept, fresh, `after ${n} items`);
+    // Same objects: the renderer's caches key on identity.
+    kept.forEach((item, i) => assert.equal(item, fresh[i], `item ${i} after ${n}`));
+  }
+  const closed = memo.focusMemo!.output.slice(0, 3);
+  const out = focusItems([...items, reply("s", "St", true)], memo);
+  closed.forEach((item, i) => assert.equal(out[i], item, "the closed turn is kept as it was"));
+  assert.deepEqual(out.map((i) => i.id), ["u1", "focus:u1", "r2", "u2", "focus:u2", "s"]);
+  const done = [...items.slice(0, -1), cmd("c3", "c", "done", at(9), at(12)), reply("s", "Stop")];
+  assert.deepEqual(focusItems(done, memo), focusItems(done));
 });
 
 test("focus: renders kept between rebuilds equal a fresh render, and switching views redraws", () => {
