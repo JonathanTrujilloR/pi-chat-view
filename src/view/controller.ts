@@ -103,6 +103,8 @@ interface Session {
   insets: Insets;
   /** Pi's transcript viewport from its last fullscreen frame, when known: the chat covers exactly it. */
   box?: ScreenRect;
+  /** The terminal size a stale layout frame was last re-requested for (see `measure`). */
+  retriedSize?: string;
   /** Pi's transcript `scrollTop` when last seen, to follow its scrolling (see `followPiScroll`). */
   piScrollTop?: number;
   /** Whether Pi's transcript followed its end when last seen: only a change to following moves the chat. */
@@ -140,6 +142,13 @@ export function createChatToggle(deps: ControllerDeps): ChatToggle {
     if (tui.mode === "fullscreen") {
       const box = viewportRect(tui.currentLayout, columns, rows);
       if (box !== undefined) return { height: box.height, insets: NO_INSETS, box };
+      // No usable frame (stale after a resize, or none yet): use the fallback now and ask Pi for one more frame,
+      // whose layout has the new size. Once per size, so this never loops.
+      const size = `${columns}x${rows}`;
+      if (tui.currentLayout !== undefined && s.retriedSize !== size) {
+        s.retriedSize = size;
+        queueMicrotask(() => s.tui?.requestRender());
+      }
     }
     const insets = gentleInsets(tui.terminal, columns, tui.mode);
     // With Gentle's rail painting, the bottom region lives in the editor column and wraps at its width.

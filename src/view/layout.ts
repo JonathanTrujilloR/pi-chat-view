@@ -96,8 +96,11 @@ const isCell = (n: unknown): n is number => typeof n === "number" && Number.isIn
 export function viewportRect(frame: unknown, columns: number, rows: number): ScreenRect | undefined {
   try {
     if (typeof frame !== "object" || frame === null) return undefined;
-    const { root, primaryScrollView } = frame as { root?: unknown; primaryScrollView?: unknown };
+    const { root, primaryScrollView, width: frameWidth, height: frameHeight } = frame as { root?: unknown; primaryScrollView?: unknown; width?: unknown; height?: unknown };
     if (primaryScrollView === undefined || primaryScrollView === null) return undefined;
+    // A frame laid out for another terminal size (a resize, a workspace switch) is stale: its rectangle would leave
+    // part of the new screen uncovered. The caller falls back and asks for one more frame.
+    if ((typeof frameWidth === "number" && frameWidth !== columns) || (typeof frameHeight === "number" && frameHeight !== rows)) return undefined;
     let seen = 0;
     const visit = (box: unknown, depth: number): LayoutBoxLike | undefined => {
       if (typeof box !== "object" || box === null || depth > MAX_LAYOUT_DEPTH || ++seen > MAX_LAYOUT_BOXES) return undefined;

@@ -474,3 +474,24 @@ test("Pi's layout: a new frame (resize) moves the overlay through the same optio
   assert.ok((o.visible as () => boolean)());
   assert.deepEqual([o.row, o.col, o.width, o.maxHeight], [1, 0, 100, 20]);
 });
+
+test("a layout frame from before a resize (another size) is not used, and one more frame is asked for", async () => {
+  const { viewportRect } = await import("../src/view/layout.ts");
+  const SV = {};
+  const frame = (w: number, h: number) => ({ width: w, height: h, primaryScrollView: SV, root: { rect: { x: 0, y: 0, width: w, height: h }, children: [{ rect: { x: 0, y: 1, width: w - 53, height: h - 6 }, scrollView: SV, children: [] }] } });
+  // Same size: trusted.
+  assert.deepEqual(viewportRect(frame(200, 40), 200, 40), { x: 0, y: 1, width: 147, height: 34 });
+  // The window grew since that frame (workspace switch): stale, even though it fits.
+  assert.equal(viewportRect(frame(120, 40), 200, 40), undefined);
+  assert.equal(viewportRect(frame(200, 30), 200, 40), undefined);
+  // Through the controller: the stale frame falls back and a render is requested so the next frame is fresh.
+  const tui = { children: [rows(100), rows(5)], terminal: { rows: 40, columns: 200 }, currentLayout: frame(120, 40) } as Partial<TuiLike>;
+  const h = harness({ tui });
+  h.chat.toggle(h.ctx);
+  const before = h.renders;
+  const o = h.overlayOptions!();
+  (o.visible as () => boolean)();
+  assert.notEqual(o.width, 67, "not the stale width");
+  await new Promise((r) => setTimeout(r, 0));
+  assert.ok(h.renders > before, "asked for one more frame");
+});
