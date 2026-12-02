@@ -7,12 +7,17 @@ import type { ChatItem, ChatToolCall } from "./items.ts";
 type ToolItem = Extract<ChatItem, { kind: "tool" }>;
 
 /**
- * Steps that never fold: handing work to another agent, and asking the person something. Both
- * are things the person needs to see happen, so each gets its own row and breaks the run around it.
+ * Steps that never fold: handing work to another agent, asking the person something, a review
+ * step (🌹) and a memory step (🧠). They are things the person wants to see happen, so each gets
+ * its own (still one-line, openable) row and breaks the run around it.
  */
+const ALONE_BADGES = new Set(["RDD", "Engram"]);
+
 export function standsAlone(item: ChatItem): boolean {
   if (item.kind !== "tool") return false;
-  return item.tool.kind === "task" || item.tool.kind === "question";
+  const call = item.tool;
+  if (call.kind === "task" || call.kind === "question") return true;
+  return call.kind === "other" && call.badge !== undefined && ALONE_BADGES.has(call.badge.label);
 }
 
 /** Tool calls and thinking are the material runs are made of. */

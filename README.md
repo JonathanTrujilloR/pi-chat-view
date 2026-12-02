@@ -94,7 +94,7 @@ Esc+; Ghostty: `macos-option-as-alt = true`), or just type `/chat`.
 - **Replies** as Markdown, always whole. Code blocks get their own background and syntax highlighting.
 - **Thinking** folded to one line: a short thought is shown whole (`· …`), a long one previews (`✻ … …`).
 - **Tool steps** as one grey row each, only the status coloured (`●` running, `✓` done, `✗` failed, `⊘` denied).
-  Three or more in a row fold into `› 3 commands, 2 edits · 4m 12s` with the last step under it.
+  Review (🌹) and memory (🧠) steps always stay on their own line. Three or more other steps in a row fold into `› 3 commands, 2 edits · 4m 12s` with the last step under it.
 - **Cards**: click a step and it opens in a box with the full command, the diff, the query or the URL, and the
   output behind `› Output · N lines` (10 lines, then `Show all`).
 - **Questions** fold once answered (`✓ ❓ Question · your answer`); while one waits for you, the question dialog

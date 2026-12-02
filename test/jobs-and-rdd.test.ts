@@ -107,3 +107,16 @@ test("a monitor's progress notice ('reported N new lines:') reads like Gentle's 
     content: 'Monitor job-4 ("watch task 46 pushes") reported 1 new line:\npush 2026-11-01 03:02:00 accepted' } as SessionEntryLike]);
   assert.equal((n as { title?: string }).title, "⧗ Monitor · watch task 46 pushes · 1 new line");
 });
+
+test("RDD and Engram steps stand alone: never folded into a run, and they split the run around them", async () => {
+  const { groupRuns, standsAlone } = await import("../src/model/group.ts");
+  const tool = (id: string, name: string, args: Record<string, unknown> = {}): ChatItem => ({ id, kind: "tool", status: "done", tool: classifyToolCall(name, args) });
+  const rdd = tool("r", "gentle_review", { operation: "inspect" });
+  const mem = tool("m", "mem_save", { title: "x" });
+  assert.equal(standsAlone(rdd), true);
+  assert.equal(standsAlone(mem), true);
+  assert.equal(standsAlone(tool("c", "bash", { command: "ls" })), false);
+  const cmds = (p: string) => [1, 2, 3].map((i) => tool(`${p}${i}`, "bash", { command: "ls" }));
+  const groups = groupRuns([...cmds("a"), rdd, mem, ...cmds("b")]);
+  assert.deepEqual(groups.map((g) => g.map((i) => i.id)), [["a1", "a2", "a3"], ["r"], ["m"], ["b1", "b2", "b3"]]);
+});
