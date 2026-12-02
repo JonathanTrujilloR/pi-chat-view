@@ -115,6 +115,30 @@ test("rows: a new step can fold two single rows into a run; the kept part is red
   for (let n = 1; n <= steps.length; n++) renderBoth(b.build(steps.slice(0, n)), cache, new Set(), 0);
 });
 
+test("rows: a third RDD step folds two standalone review rows into a burst; growing and finishing it give exactly a full render", () => {
+  const e = (id: string, message: Record<string, unknown>): SessionEntryLike => ({ type: "message", id, message });
+  const call = (id: string, name: string) => ({ type: "toolCall", id, name, arguments: { command: id, operation: "inspect" } });
+  const result = (id: string) => e(`res-${id}`, { role: "toolResult", toolCallId: id, content: [{ type: "text", text: JSON.stringify({ status: "ready" }) }] });
+  const steps = [
+    e("u", { role: "user", content: "go" }),
+    e("a1", { role: "assistant", content: [call("x1", "bash"), call("x2", "bash"), call("x3", "bash")] }),
+    result("x1"), result("x2"), result("x3"),
+    e("a2", { role: "assistant", content: [call("g1", "gentle_review")] }), result("g1"),
+    e("a3", { role: "assistant", content: [call("g2", "gentle_review")] }), result("g2"),
+    e("a4", { role: "assistant", content: [call("g3", "gentle_review")] }), result("g3"),
+    e("a5", { role: "assistant", content: [call("g4", "gentle_review")] }), result("g4"),
+    e("a6", { role: "assistant", content: [{ type: "text", text: "done" }] }),
+  ];
+  for (const open of [new Set<string>(), new Set([runKey("g1")])]) {
+    const cache = createRowsCache();
+    const b = createItemsBuilder();
+    for (let n = 1; n <= steps.length; n++) {
+      const pending = steps.slice(0, n).filter((s) => s.message?.role === "assistant").flatMap((s) => ((s.message!.content as { id?: string }[]) ?? []).map((c) => c.id)).filter((id) => id !== undefined && !steps.slice(0, n).some((s) => s.id === `res-${id}`));
+      renderBoth(b.build(steps.slice(0, n), { runningToolCallIds: new Set(pending as string[]) }), cache, open, 0, W, new Date("2026-12-01T12:00:00Z"));
+    }
+  }
+});
+
 test("rows: toggles, a width change and a branch switch give exactly a full render", () => {
   const cache = createRowsCache();
   const items = itemsFromEntries(session);

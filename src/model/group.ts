@@ -6,19 +6,26 @@ import type { ChatItem, ChatToolCall } from "./items.ts";
 
 type ToolItem = Extract<ChatItem, { kind: "tool" }>;
 
-/**
- * Steps that never fold: handing work to another agent, asking the person something, a review
- * step (🌹) and a memory step (🧠). They are things the person wants to see happen, so each gets
- * its own (still one-line, openable) row and breaks the run around it.
- */
-const ALONE_BADGES = new Set(["RDD", "Engram"]);
+/** Engram actions that write memory; reads (searched, read, context, ...) fold like any step. */
+const MEMORY_WRITES = new Set(["saved", "updated"]);
 
+/**
+ * Steps that never fold into a run: handing work to another agent, asking the person something,
+ * a review step (🌹) and a memory write (🧠). They are things the person wants to see happen, so
+ * each gets its own (still one-line, openable) row and breaks the run around it.
+ */
 export function standsAlone(item: ChatItem): boolean {
   if (item.kind !== "tool") return false;
   const call = item.tool;
-  if (call.kind === "task" || call.kind === "question") return true;
-  return call.kind === "other" && call.badge !== undefined && ALONE_BADGES.has(call.badge.label);
+  if (call.kind === "task" || call.kind === "question" || isReview(call)) return true;
+  return call.kind === "other" && call.badge?.label === "Engram" && MEMORY_WRITES.has(call.badge.action);
 }
+
+/** A review (🌹) step. */
+export const isReviewStep = (item: ChatItem): boolean => item.kind === "tool" && isReview(item.tool);
+
+/** A burst of review steps folded into one "🌹 review" row (see {@link groupRuns}). */
+export const isReviewBurst = (group: readonly ChatItem[]): boolean => group.length > 1 && group.every(isReviewStep);
 
 /** Tool calls and thinking are the material runs are made of. */
 const foldable = (item: ChatItem) => (item.kind === "tool" || item.kind === "thinking") && !standsAlone(item);
@@ -26,7 +33,8 @@ const foldable = (item: ChatItem) => (item.kind === "tool" || item.kind === "thi
 /**
  * The items cut into groups: each group is either one item, or a run of `minRun` or more
  * consecutive foldable steps. Below three a fold saves a row or two and costs a keypress, and two
- * steps side by side still read fine, so shorter streaks stay as single items.
+ * steps side by side still read fine, so shorter streaks stay as single items. Review steps stand
+ * alone, but `minRun` or more of them back to back form their own group, a review burst.
  */
 export function groupRuns(items: readonly ChatItem[], minRun = 3): ChatItem[][] {
   const groups: ChatItem[][] = [];
@@ -38,7 +46,9 @@ export function groupRuns(items: readonly ChatItem[], minRun = 3): ChatItem[][] 
   for (let i = 0; i < items.length; i++) {
     if (foldable(items[i]!)) continue;
     closeStreak(i);
-    groups.push([items[i]!]);
+    start = i;
+    if (isReviewStep(items[i]!)) while (i + 1 < items.length && isReviewStep(items[i + 1]!)) i++;
+    closeStreak(i + 1);
     start = i + 1;
   }
   closeStreak(items.length);

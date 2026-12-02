@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { itemsFromEntries, type ChatItem, type SessionEntryLike } from "../src/model/items.ts";
 import { runSummary } from "../src/model/group.ts";
 import { classifyToolCall } from "../src/model/tool-call.ts";
-import { noticeKey, renderChatRows } from "../src/view/render.ts";
+import { cardKey, noticeKey, renderChatRows, runKey } from "../src/view/render.ts";
 import { deps, strip } from "./fake-deps.ts";
 
 const action = (name: string, args: Record<string, unknown>) => (classifyToolCall(name, args) as { badge?: { action: string } }).badge?.action;
@@ -119,4 +119,75 @@ test("RDD and Engram steps stand alone: never folded into a run, and they split 
   const cmds = (p: string) => [1, 2, 3].map((i) => tool(`${p}${i}`, "bash", { command: "ls" }));
   const groups = groupRuns([...cmds("a"), rdd, mem, ...cmds("b")]);
   assert.deepEqual(groups.map((g) => g.map((i) => i.id)), [["a1", "a2", "a3"], ["r"], ["m"], ["b1", "b2", "b3"]]);
+});
+
+// --- S27: which badge steps stand alone, and RDD bursts ---
+
+const step = (id: string, name: string, args: Record<string, unknown> = {}, status: "done" | "running" | "failed" = "done", result?: string): ChatItem => {
+  const tool = classifyToolCall(name, args);
+  if (result !== undefined && tool.kind === "other" && tool.badge !== undefined) tool.badge.result = result;
+  return { id, kind: "tool", status, tool };
+};
+const ids = (groups: ChatItem[][]) => groups.map((g) => g.map((i) => i.id));
+const bash = (id: string) => step(id, "bash", { command: "ls" });
+
+test("Engram writes (saved, updated) stand alone; reads (searched, read, context, others) fold into runs", async () => {
+  const { groupRuns, standsAlone } = await import("../src/model/group.ts");
+  assert.equal(standsAlone(step("s", "mem_save", { title: "x" })), true);
+  assert.equal(standsAlone(step("u", "mem_update", { id: 3 })), true);
+  for (const name of ["mem_search", "mem_get_observation", "mem_context", "mem_session_summary", "mcp__engram__mem_search"]) assert.equal(standsAlone(step("x", name)), false, name);
+  const groups = groupRuns([bash("a"), step("q", "mem_search", { query: "x" }), step("g", "mem_get_observation", { id: 1 }), step("s", "mem_save", { title: "x" }), bash("b")]);
+  assert.deepEqual(ids(groups), [["a", "q", "g"], ["s"], ["b"]]);
+  assert.equal(runSummary(groups[0]!).summary, "1 command, 2 other steps");
+});
+
+test("2 RDD steps in a row stay standalone; 3 fold into one review row with the count and the last result", async () => {
+  const { groupRuns } = await import("../src/model/group.ts");
+  const two = [step("r1", "gentle_review", { operation: "start" }), step("r2", "gentle_review", { operation: "inspect" })];
+  assert.deepEqual(ids(groupRuns(two)), [["r1"], ["r2"]]);
+  assert.deepEqual(renderChatRows(two, 60, deps).lines.map(strip).filter((l) => l !== ""), ["✓ 🌹 rdd start", "✓ 🌹 rdd inspect"]);
+  const three = [step("r1", "gentle_review", { operation: "start" }, "done", "ready"), step("r2", "gentle_review", { operation: "inspect" }, "done", "closed"), step("r3", "gentle_review_scope")];
+  assert.deepEqual(ids(groupRuns(three)), [["r1", "r2", "r3"]]);
+  const closed = renderChatRows(three, 60, deps);
+  assert.deepEqual(closed.lines.map(strip), ["› 🌹 review · 3 steps · closed"]);
+  assert.equal(closed.targets[0], runKey("r1"));
+});
+
+test("an open review row shows each 🌹 row, each still opening into its card; failures are marked", () => {
+  const three = [step("r1", "gentle_review", { operation: "start" }, "done", "ready"), step("r2", "gentle_review", { operation: "inspect" }, "failed"), step("r3", "gentle_review_scope")];
+  const closed = renderChatRows(three, 60, deps).lines.map(strip);
+  assert.deepEqual(closed, ["› 🌹 review · 3 steps · ready  [1 failed]"]);
+  const open = renderChatRows(three, 60, deps, { expanded: (k) => k === runKey("r1") });
+  assert.deepEqual(open.lines.map(strip), ["⌄ 🌹 review · 3 steps · ready  [1 failed]", "  ✓ 🌹 rdd start · ready", "  ✗ 🌹 rdd inspect", "  ✓ 🌹 rdd scope"]);
+  assert.deepEqual(open.targets, [runKey("r1"), cardKey("r1"), cardKey("r2"), cardKey("r3")]);
+  const card = renderChatRows(three, 60, deps, { expanded: (k) => k === runKey("r1") || k === cardKey("r2") }).lines.map(strip);
+  assert.ok(card.some((l) => l.includes("╭") && l.includes("🌹 rdd inspect")), JSON.stringify(card));
+});
+
+test("a live review burst shows its steps like a live run", () => {
+  const three = [step("r1", "gentle_review", { operation: "start" }), step("r2", "gentle_review", { operation: "inspect" }), step("r3", "gentle_review_scope", {}, "running")];
+  assert.deepEqual(renderChatRows(three, 60, deps).lines.map(strip), ["  ✓ 🌹 rdd start", "  ✓ 🌹 rdd inspect", "  ● 🌹 rdd scope"]);
+});
+
+test("an RDD burst splits ordinary runs around it", async () => {
+  const { groupRuns } = await import("../src/model/group.ts");
+  const rdd = (id: string) => step(id, "gentle_review", { operation: "inspect" });
+  const items = [bash("a1"), bash("a2"), bash("a3"), rdd("r1"), rdd("r2"), rdd("r3"), rdd("r4"), bash("b1"), bash("b2"), bash("b3")];
+  assert.deepEqual(ids(groupRuns(items)), [["a1", "a2", "a3"], ["r1", "r2", "r3", "r4"], ["b1", "b2", "b3"]]);
+  const rows = renderChatRows(items, 60, deps).lines.map(strip).filter((l) => l !== "");
+  assert.deepEqual(rows, ["› 3 commands", "  ✓ $ ls", "› 🌹 review · 4 steps", "› 3 commands", "  ✓ $ ls"]);
+});
+
+test("ctrl+o opens a review burst like any run", async () => {
+  const { ChatView } = await import("../src/view/chat-view.ts");
+  const three = [step("r1", "gentle_review", { operation: "start" }), step("r2", "gentle_review", { operation: "inspect" }), step("r3", "gentle_review_scope")];
+  const v = new ChatView({ ...deps, renderLines: (items, width, expanded) => renderChatRows(items, width, deps, { expanded }) });
+  v.setItems(three);
+  v.targetHeight = 12;
+  const text = () => v.render(40).map(strip).join("\n");
+  assert.match(text(), /› 🌹 review · 3 steps/);
+  v.toggleAllTools();
+  assert.equal(v.isExpanded(runKey("r1")), true);
+  assert.match(text(), /⌄ 🌹 review · 3 steps/);
+  assert.match(text(), /✓ 🌹 rdd inspect/);
 });

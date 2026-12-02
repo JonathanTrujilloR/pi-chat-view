@@ -5,7 +5,7 @@
 
 import type { ChatItem, ChatToolStatus } from "../model/items.ts";
 import type { CardStyle } from "./gentle-insets.ts";
-import { earlierLabel, failedLabel, groupRuns, isLive, LIVE_TAIL, runSummary, shortPath, standsAlone, stepLine } from "../model/group.ts";
+import { earlierLabel, failedLabel, groupRuns, isLive, isReviewBurst, isReviewStep, LIVE_TAIL, runSummary, shortPath, standsAlone, stepLine } from "../model/group.ts";
 
 export interface RenderDeps {
   /** Markdown rendered to lines no wider than `width`. */
@@ -794,10 +794,16 @@ export function renderChatRows(items: readonly ChatItem[], width: number, deps: 
   /**
    * 3+ steps. Closed, an open run shows its tail and a finished one folds into a summary row. Open
    * (a click on its "›" row, or ctrl+o), either shows every step under a "⌄ summary" row.
+   * A review burst is summed up as "🌹 review · N steps · <last result>" and, closed, is that row alone.
    */
   const run = (steps: ChatItem[]): Row[] => {
     const target = runKey(steps[0]!.id);
-    const { summary, failed } = runSummary(steps);
+    const burst = isReviewBurst(steps);
+    let { summary, failed } = runSummary(steps);
+    if (burst) {
+      const result = steps.map((s) => (s.kind === "tool" && s.tool.kind === "other" ? s.tool.badge?.result : undefined)).findLast((r) => r !== undefined);
+      summary = ["🌹 review", `${steps.length} steps`, ...(result === undefined ? [] : [result])].join(" · ");
+    }
     const took = runDuration(steps);
     const head = (glyph: string) => {
       let line = `${fg("dim", glyph)} ${fg("muted", summary === "" ? "Thinking" : summary)}${took}`;
@@ -816,6 +822,7 @@ export function renderChatRows(items: readonly ChatItem[], width: number, deps: 
       for (const s of steps.slice(hidden)) rows.push(...step(s, "  "));
       return rows;
     }
+    if (burst) return [head("›")];
     const last = [...steps].reverse().find((s) => s.kind === "tool") ?? steps[steps.length - 1]!;
     return [head("›"), ...step(last, "  ")];
   };
@@ -938,8 +945,8 @@ export function renderChatRows(items: readonly ChatItem[], width: number, deps: 
     return drawn;
   };
 
-  /** Is `item` one a run of steps can take in? Runs only form from these. */
-  const runnable = (item: ChatItem) => !standsAlone(item) && (item.kind === "tool" || item.kind === "thinking");
+  /** Is `item` one a run of steps (or a review burst) can take in? Runs only form from these. */
+  const runnable = (item: ChatItem) => isReviewStep(item) || (!standsAlone(item) && (item.kind === "tool" || item.kind === "thinking"));
 
   // Where to start: the first item that differs from the last render, moved back to the start of the
   // stretch of steps it belongs to (a new step can turn two single rows into a folded run), and to a
