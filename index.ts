@@ -8,7 +8,7 @@ import { matchesKey } from "@earendil-works/pi-tui";
 
 import { createChatToggle, type ContextLike } from "./src/view/controller.ts";
 import { createLiveFeed, LIVE_EVENTS, liveOptions, type LiveEvent } from "./src/view/live.ts";
-import { createPiChatView, createPiImageModalDeps, isPlainContainer, piNativeClipboard } from "./src/view/pi-deps.ts";
+import { createPiChatView, createPiImageModalDeps, isPlainContainer, piNativeClipboard, piViewStore } from "./src/view/pi-deps.ts";
 
 export default function chatView(pi: ExtensionAPI): void {
   // `chat` and `live` refer to each other: the feed rebuilds the open chat, the chat reads the feed.
@@ -21,15 +21,21 @@ export default function chatView(pi: ExtensionAPI): void {
     nativeClipboard: piNativeClipboard,
     isContainer: isPlainContainer,
     imageModal: (theme) => createPiImageModalDeps(theme as Theme),
+    viewStore: piViewStore(),
   });
   // SAFETY: ContextLike is a narrow structural slice of ExtensionContext (mode, sessionManager.getBranch,
   // ui.notify/onTerminalInput/custom); only the parameter shapes of `custom` differ, and the controller
   // passes Pi exactly what Pi's own signature accepts.
-  const toggle = (ctx: ExtensionContext) => chat.toggle(ctx as unknown as ContextLike);
+  const context = (ctx: ExtensionContext) => ctx as unknown as ContextLike;
+  const toggle = (ctx: ExtensionContext) => chat.toggle(context(ctx));
 
   pi.registerCommand("chat", {
-    description: "Toggle Chat ⇄ Terminal",
-    handler: async (_args: string, ctx: ExtensionCommandContext) => toggle(ctx),
+    description: "Toggle Chat ⇄ Terminal; /chat focus or /chat full picks the view",
+    handler: async (args: string, ctx: ExtensionCommandContext) => {
+      const view = args.trim();
+      if (view === "focus" || view === "full") chat.setView(view, context(ctx));
+      else toggle(ctx);
+    },
   });
   pi.registerShortcut("alt+c", {
     description: "Toggle Chat ⇄ Terminal",

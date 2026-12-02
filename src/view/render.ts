@@ -6,6 +6,7 @@
 import type { ChatItem, ChatToolStatus } from "../model/items.ts";
 import type { CardStyle } from "./gentle-insets.ts";
 import { earlierLabel, failedLabel, groupRuns, isLive, isReviewBurst, isReviewStep, LIVE_TAIL, runSummary, shortPath, standsAlone, stepLine } from "../model/group.ts";
+import { focusItems, isFocusMarker, type FocusMemo } from "./focus.ts";
 
 export interface RenderDeps {
   /** Markdown rendered to lines no wider than `width`. */
@@ -50,6 +51,8 @@ export interface RenderOptions {
    * look; with Gentle, its "neon" frame or "float" panel. Part of the cache key: a switch redraws.
    */
   cardStyle?: CardStyle;
+  /** The focus view (S28): only the conversation, with a marker where work was hidden. Part of the cache key. */
+  focus?: boolean;
 }
 
 export type { CardStyle };
@@ -96,6 +99,10 @@ export interface RowsCache {
   width: number;
   /** The card style the rows were drawn in. */
   style?: CardStyle;
+  /** Whether the rows were drawn for the focus view. */
+  focus?: boolean;
+  /** The focus view's last pass over the items, so a live rebuild reads only what is new. */
+  focusMemo?: FocusMemo;
   groups: Map<string, GroupRows>;
   max: number;
   /** Groups drawn and reused by the last render (for tests and the bench). */
@@ -329,8 +336,10 @@ export function renderChat(items: readonly ChatItem[], width: number, deps: Rend
   return renderChatRows(items, width, deps, opts).lines;
 }
 
-export function renderChatRows(items: readonly ChatItem[], width: number, deps: RenderDeps, opts: RenderOptions = {}): ChatRows {
+export function renderChatRows(all: readonly ChatItem[], width: number, deps: RenderDeps, opts: RenderOptions = {}): ChatRows {
   const { fg, bg, truncate, visibleWidth } = deps;
+  const focus = opts.focus === true;
+  const items = focus ? focusItems(all, opts.cache) : all;
   const ask = opts.expanded ?? (() => false);
   // What the group being drawn asked: its cached rows hold while the answers stay the same.
   let consulted: [string, boolean][] = [];
@@ -838,6 +847,7 @@ export function renderChatRows(items: readonly ChatItem[], width: number, deps: 
       case "thinking":
         return thinking(item, "");
       case "notice": {
+        if (isFocusMarker(item)) return plain([centre(fg("dim", item.text))]);
         // `plain` (no styling yet) in `tone`, its notice label in accent when it carries it whole or cut at the end.
         const paint = (text: string, tone: string): string => {
           const label = COLOR_TITLES && !item.error ? item.label : undefined;
@@ -901,10 +911,11 @@ export function renderChatRows(items: readonly ChatItem[], width: number, deps: 
 
   const cache = opts.cache;
   if (cache !== undefined) {
-    if (cache.width !== w || cache.style !== style) {
+    if (cache.width !== w || cache.style !== style || cache.focus !== focus) {
       cache.clear();
       cache.width = w;
       cache.style = style;
+      cache.focus = focus;
     }
     cache.drawn = 0;
     cache.reused = 0;

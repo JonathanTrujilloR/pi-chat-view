@@ -3,7 +3,11 @@
 // Pi resolves these packages when it loads the extension; node tests cannot, so nothing else
 // under src/ imports them.
 
-import { getMarkdownTheme, highlightCode, type Theme } from "@earendil-works/pi-coding-agent";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+import { getAgentDir, getMarkdownTheme, highlightCode, type Theme } from "@earendil-works/pi-coding-agent";
 import {
   Container,
   getCapabilities,
@@ -19,6 +23,7 @@ import {
 } from "@earendil-works/pi-tui";
 
 import { ChatView } from "./chat-view.ts";
+import { parseViewMode, type ViewStore } from "./controller.ts";
 import type { CardStyle } from "./gentle-insets.ts";
 import type { ImageModalDeps, ModalImage } from "./image-modal.ts";
 import { createRowsCache, renderChatRows, type RenderDeps } from "./render.ts";
@@ -140,6 +145,28 @@ function selectionHighlight(theme: Theme, line: string, from: number, to: number
   }
 }
 
+/** Pi's agent dir: its own helper when this Pi has it, else `PI_CODING_AGENT_DIR`, else ~/.pi/agent. */
+function agentDir(): string {
+  try {
+    if (typeof getAgentDir === "function") return getAgentDir();
+  } catch {
+    // Fall through to the documented locations.
+  }
+  return process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
+}
+
+/** The full / focus choice in `<agent dir>/pi-chat-view.json` (S28). The controller treats any error as full. */
+export function piViewStore(): ViewStore {
+  const file = () => join(agentDir(), "pi-chat-view.json");
+  return {
+    read: () => parseViewMode(JSON.parse(readFileSync(file(), "utf8"))),
+    write: (view) => {
+      mkdirSync(agentDir(), { recursive: true });
+      writeFileSync(file(), `${JSON.stringify({ view })}\n`);
+    },
+  };
+}
+
 /** A component that renders exactly its children: pi-tui's Container, not a subclass drawing its own rows. */
 export function isPlainContainer(node: unknown): boolean {
   try {
@@ -201,8 +228,8 @@ export function createPiChatView(theme: Theme, cardStyle: () => CardStyle = () =
     },
   };
   return new ChatView({
-    renderLines: (items, width, expanded, expansion) =>
-      renderChatRows(items, width, deps, { now: new Date(), expanded, cache: rows, expansionVersion: expansion, cardStyle: style() }),
+    renderLines: (items, width, expanded, expansion, focus) =>
+      renderChatRows(items, width, deps, { now: new Date(), expanded, cache: rows, expansionVersion: expansion, cardStyle: style(), focus }),
     // Switching the style in Gentle redraws the rows.
     look: style,
     fg: deps.fg,

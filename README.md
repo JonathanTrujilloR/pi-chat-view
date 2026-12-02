@@ -76,6 +76,7 @@ pi -e git:github.com/JonathanTrujilloR/pi-chat-view
 | Click a `›` row | Open or close a thinking block, a run of steps, a card or a long notice |
 | `ctrl+t` | Open or close every thinking block |
 | `ctrl+o` | Open or close every run of steps |
+| `ctrl+f` or `/chat focus` · `/chat full` | Switch between the full chat and the focus view |
 | Click the pinned `↑ You:` row | Scroll back to that message |
 | Drag over text | Select and copy it (only the chat's text) |
 | Click an image | Enlarge it over the chat (Kitty/Ghostty); `Esc`, a click or `alt+c` closes it |
@@ -105,6 +106,14 @@ Esc+; Ghostty: `macos-option-as-alt = true`), or just type `/chat`.
   moves you until you come back to the end.
 - **Images**: on terminals with the Kitty graphics protocol (Ghostty, Kitty) images are drawn inside the chat;
   elsewhere a `🖼️ image` marker stands in and `alt+c` shows them in Terminal. Click one to see it large; `Esc` closes it.
+
+## Focus view
+
+Press `ctrl+f` while the chat is open (or type `/chat focus`) to see only the conversation: your messages, the
+replies, the questions and serious errors (a turn that stopped with an error, a failed background job). Thinking,
+tool steps and other notices are hidden; where steps were, one dim line says how many and how long
+(`· 12 steps · 4m ·`), and `· working · 3 steps ·` while the agent is at it. `ctrl+f` again (or `/chat full`) brings
+everything back. The chat remembers your choice across reloads and restarts (in `pi-chat-view.json`, in Pi's agent folder).
 
 ## With Gentle Shell
 
@@ -138,6 +147,8 @@ Run `npm run bench` to measure it on your machine.
   instead of drawing over anything.
 - In the input box, the mouse wheel does not scroll a long draft (that is Pi's editor, with or without the chat);
   use the arrow keys.
+- On Windows/WSL Pi's search is `ctrl+f`; while the chat is open `ctrl+f` belongs to the chat (close it with `alt+c`
+  to search).
 - On Gentle Shell with its header placed below the input box, a few blank rows stay at the top of the chat.
 
 ## Development

@@ -17,13 +17,15 @@ import { isRunKey, isThinkingKey, type ChatRows, type ImageSpan } from "./render
 export const MARGIN = 2;
 
 export const HEADER = " Chat · alt+c Terminal · PgUp/PgDn scroll";
+/** The header in the focus view (S28). */
+export const FOCUS_HEADER = " Chat · focus · ctrl+f full · alt+c Terminal";
 
 export interface ChatViewDeps {
   /**
    * The chat items as lines no wider than `width`, opening the toggles `expanded` says are open.
    * Plain lines are a chat with nothing to click.
    */
-  renderLines(items: readonly ChatItem[], width: number, expanded: (key: string) => boolean, expansion?: number): string[] | ChatRows;
+  renderLines(items: readonly ChatItem[], width: number, expanded: (key: string) => boolean, expansion?: number, focus?: boolean): string[] | ChatRows;
   fg(token: string, text: string): string;
   visibleWidth(text: string): number;
   truncate(text: string, width: number): string;
@@ -78,6 +80,7 @@ export class ChatView {
         width: number;
         version: number;
         look: string | undefined;
+        focus: boolean;
         lines: string[];
         targets: (string | undefined)[];
         turns: (number | undefined)[];
@@ -89,6 +92,8 @@ export class ChatView {
     | undefined;
   /** Default for each kind, flipped by ctrl+t / ctrl+o, and per-row overrides of it. */
   private thinkingOpen = false;
+  /** The focus view (S28): only the conversation. */
+  private focusView = false;
   private toolsOpen = false;
   private readonly overrides = new Map<string, boolean>();
   /** Screen row of a press this view toggled on: its release and click are the same gesture. */
@@ -132,6 +137,19 @@ export class ChatView {
   invalidate(): void {
     this.cache = undefined;
     this.deps.invalidate?.();
+  }
+
+  get focus(): boolean {
+    return this.focusView;
+  }
+
+  /** Switch full ⇄ focus: other lines altogether, so the window goes back to the bottom. */
+  setFocus(on: boolean): void {
+    if (on === this.focusView) return;
+    this.focusView = on;
+    this.version++;
+    this.offset = 0;
+    this.clearSelection();
   }
 
   isExpanded(key: string): boolean {
@@ -428,17 +446,17 @@ export class ChatView {
     if (old?.width !== width || old.version !== this.version || old.look !== look) {
       // Read before rendering: a renderer may update the previous rows in place.
       const oldLength = old?.lines.length ?? 0;
-      const rendered = this.deps.renderLines(this.items, width, (key) => this.isExpanded(key), this.expansion);
+      const rendered = this.deps.renderLines(this.items, width, (key) => this.isExpanded(key), this.expansion, this.focusView);
       const { lines, targets, turns = [], sticky = new Map(), images = new Map(), framed } = Array.isArray(rendered) ? { lines: rendered, targets: [], framed: undefined } : rendered;
       // Scrolled up, new lines arrive below the window, or under a row just opened or closed in it:
       // grow the offset by as many, so the window (and the clicked row) stays on what the person is
       // reading. At 0 the window follows the bottom on its own.
       // Chat cells mean other text at another width.
       if (old !== undefined && old.width !== width) this.clearSelection();
-      if (old !== undefined && old.width === width && this.offset > 0) {
+      if (old !== undefined && old.width === width && old.focus === this.focusView && this.offset > 0) {
         this.offset = Math.max(0, this.offset + lines.length - oldLength);
       }
-      this.cache = { width, version: this.version, look, lines, targets, turns, sticky, images, framed };
+      this.cache = { width, version: this.version, look, focus: this.focusView, lines, targets, turns, sticky, images, framed };
     }
     return this.cache!.lines;
   }
@@ -500,7 +518,8 @@ export class ChatView {
     // "↓ N more" sits at the right edge and wins over the hint text on a narrow terminal.
     const more = this.offset > 0 ? `↓ ${this.offset} more ` : "";
     const room = Math.max(0, width - visibleWidth(more) - (more === "" ? 0 : 1));
-    const hint = visibleWidth(HEADER) > room ? truncate(HEADER, room) : HEADER;
+    const header = this.focusView ? FOCUS_HEADER : HEADER;
+    const hint = visibleWidth(header) > room ? truncate(header, room) : header;
     const gap = " ".repeat(Math.max(0, width - visibleWidth(hint) - visibleWidth(more)));
     const out = [full(fg("dim", hint + gap + more)), ...window.map(full)];
     while (out.length < height) out.push(" ".repeat(outer));

@@ -76,7 +76,26 @@ export interface ControllerDeps {
   isContainer?(node: unknown): boolean;
   /** What the image modal draws with (S24); undefined (or absent) leaves images unclickable. */
   imageModal?(theme: unknown): ImageModalDeps | undefined;
+  /** Where the last full / focus choice is kept across reloads (S28). Read once now, written on each switch. */
+  viewStore?: ViewStore;
 }
+
+/** The chat's two views (S28). */
+export type ChatViewMode = "full" | "focus";
+
+export interface ViewStore {
+  /** The remembered view; undefined when none is. May throw: an error means full. */
+  read(): ChatViewMode | undefined;
+  write(view: ChatViewMode): void;
+}
+
+/** The stored file's content (`{"view":"focus"}`) as a view: anything else is full. */
+export function parseViewMode(raw: unknown): ChatViewMode {
+  return typeof raw === "object" && raw !== null && (raw as { view?: unknown }).view === "focus" ? "focus" : "full";
+}
+
+/** Switches full ⇄ focus while the chat is open (S28). */
+export const FOCUS_KEY = "ctrl+f";
 
 /**
  * Keys the chat takes while it is on screen, by Pi's ids with their default keys as the fallback:
@@ -123,10 +142,33 @@ export interface ChatToggle {
   close(): void;
   /** Reload the items from the active branch and redraw. */
   refresh(): void;
+  /** `/chat focus` / `/chat full`: pick the view, remember it, and open the chat when it is closed. */
+  setView(view: ChatViewMode, ctx: ContextLike): void;
 }
 
 export function createChatToggle(deps: ControllerDeps): ChatToggle {
   let session: Session | undefined;
+  // The remembered view; anything unreadable or unknown is full.
+  let mode: ChatViewMode = "full";
+  try {
+    if (deps.viewStore?.read() === "focus") mode = "focus";
+  } catch {
+    mode = "full";
+  }
+
+  /** Use `view` now and from now on; a store that cannot write only loses the memory of it. */
+  const choose = (view: ChatViewMode) => {
+    mode = view;
+    try {
+      deps.viewStore?.write(view);
+    } catch {
+      // Not remembered; the switch itself still happens.
+    }
+    const s = session;
+    if (s?.view === undefined) return;
+    s.view.setFocus(view === "focus");
+    s.tui?.requestRender();
+  };
 
   const itemsOf = (s: Session) => {
     const branch = s.ctx.sessionManager.getBranch() as readonly SessionEntryLike[];
@@ -296,6 +338,10 @@ export function createChatToggle(deps: ControllerDeps): ChatToggle {
       s.tui?.requestRender();
       return { consume: true };
     }
+    if (deps.matchesKey(data, FOCUS_KEY)) {
+      choose(mode === "focus" ? "full" : "focus");
+      return { consume: true };
+    }
     for (const [id, key, act] of KEYS) {
       if (keybindings.matches?.(data, id) === true || deps.matchesKey(data, key)) {
         act(s.view);
@@ -319,6 +365,7 @@ export function createChatToggle(deps: ControllerDeps): ChatToggle {
         s.done = done;
         const view = deps.createView(theme, () => gentleCardStyle(tui.terminal));
         s.view = view;
+        view.setFocus(mode === "focus");
         // A click on a drawn image opens it large; no modal deps (no Kitty renderer) leaves it a no-op.
         const modalDeps = deps.imageModal?.(theme);
         if (modalDeps !== undefined) view.onImage = (image) => openModal(s, image, modalDeps);
@@ -388,6 +435,10 @@ export function createChatToggle(deps: ControllerDeps): ChatToggle {
     isOpen: () => session !== undefined,
     toggle: (ctx) => (session === undefined ? open(ctx) : close()),
     close,
+    setView: (view, ctx) => {
+      choose(view);
+      if (session === undefined) open(ctx);
+    },
     refresh: () => {
       const s = session;
       if (s?.view === undefined) return;
