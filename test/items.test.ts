@@ -28,7 +28,7 @@ test("user, reply and thinking map one block to one item, blanks dropped", () =>
     { id: "u1:0", ts: TS, kind: "user", text: "hello" },
     { id: "u2:0", ts: TS, kind: "user", text: "a", images: 1, imageData: [{ type: "image", data: "x", mimeType: "image/png" }] },
     { id: "a1:0", ts: TS, kind: "thinking", text: "hmm" },
-    { id: "a1:2", ts: TS, kind: "reply", text: "Hi **there**" },
+    { id: "a1:2", ts: TS, kind: "reply", text: "Hi **there**", closing: true },
   ]);
 });
 
@@ -120,10 +120,10 @@ test("assistant stopReason error/aborted adds a notice with errorMessage after t
     msg({ role: "assistant", content: [{ type: "text", text: "ok" }], stopReason: "stop", errorMessage: "ignored", timestamp: 1 }, "a4"),
   ]);
   assert.deepEqual(items, [
-    { id: "a1:0", ts: TS, kind: "reply", text: "partial" },
+    { id: "a1:0", ts: TS, kind: "reply", text: "partial", closing: true },
     { id: "a1:stop", ts: TS, kind: "notice", text: "Operation aborted" },
     { id: "a2:stop", ts: TS, kind: "notice", text: "429 rate limited" },
-    { id: "a4:0", ts: TS, kind: "reply", text: "ok" },
+    { id: "a4:0", ts: TS, kind: "reply", text: "ok", closing: true },
   ]);
 });
 
@@ -332,4 +332,14 @@ test("ask_user_choice's result text ('User selected: 1. Label (value: x)') shows
   const q = tools(items)[0]!.tool as { output?: string; chosen?: string[][] };
   assert.equal(q.output, "Porcentaje");
   assert.deepEqual(q.chosen, [["Porcentaje"]]);
+});
+
+test("a reply from a message with no tool calls is closing; with a call (even a hidden one) or streaming it is not", () => {
+  const items = itemsFromEntries([
+    msg({ role: "assistant", content: [{ type: "text", text: "note" }, call("c1", "bash", { command: "ls" })], stopReason: "toolUse", timestamp: 1 }, "a1"),
+    msg({ role: "assistant", content: [{ type: "text", text: "quiet" }, call("h1", "job_list", {})], stopReason: "toolUse", timestamp: 1 }, "a2"),
+    msg({ role: "assistant", content: [{ type: "text", text: "done" }, { type: "text", text: "really" }], stopReason: "stop", timestamp: 1 }, "a3"),
+  ], { streaming: { role: "assistant", content: [{ type: "text", text: "More" }], timestamp: Date.parse(TS) } });
+  const replies = items.filter((i) => i.kind === "reply").map((i) => [i.id, "closing" in i ? i.closing : undefined]);
+  assert.deepEqual(replies, [["a1:0", undefined], ["a2:0", undefined], ["a3:0", true], ["a3:1", true], ["streaming:0", undefined]]);
 });

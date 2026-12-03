@@ -16,6 +16,6 @@ First release on npm and in the Pi package gallery.
 - Click an image drawn in the chat to see it enlarged in a modal; `Esc`, `alt+c`, `q` or a click closes it
   (Kitty-protocol terminals).
 - Focus view: `ctrl+f` (or `/chat focus` / `/chat full`) shows only the conversation: per message of yours
-  one dim `· N steps · 4m ·` mark for the whole turn and only the agent's final reply (progress notes hidden);
-  the choice is remembered.
+  your message and every answer the agent closed with, each after a dim `· N steps · 4m ·` mark; the notes it
+  wrote before more tool calls are hidden. The choice is remembered.
 - Works with Pi 1.6 (read-only render output) and Gentle Shell 4.8.

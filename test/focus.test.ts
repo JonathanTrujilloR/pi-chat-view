@@ -16,6 +16,8 @@ type Tool = Extract<ChatItem, { kind: "tool" }>;
 const at = (s: number) => new Date(Date.UTC(2026, 9, 27, 10, 0, s)).toISOString();
 const user = (id: string, text: string): ChatItem => ({ id, kind: "user", text });
 const reply = (id: string, text: string, partial = false): ChatItem => (partial ? { id, kind: "reply", text, partial: true } : { id, kind: "reply", text });
+/** A reply from a message with no tool calls: the agent's answer, not a progress note. */
+const answer = (id: string, text: string): ChatItem => ({ id, kind: "reply", text, closing: true });
 const think = (id: string, text = "pondering"): ChatItem => ({ id, kind: "thinking", text });
 const cmd = (id: string, command: string, status: Tool["status"] = "done", ts?: string, end?: string): Tool => ({
   id, kind: "tool", status, tool: { kind: "execute", command }, ...(ts === undefined ? {} : { ts }), ...(end === undefined ? {} : { end }),
@@ -171,6 +173,40 @@ test("focus: incremental passes equal a fresh pass across appends, and only the 
   assert.deepEqual(out.map((i) => i.id), ["u1", "focus:u1", "r2", "u2", "focus:u2", "s"]);
   const done = [...items.slice(0, -1), cmd("c3", "c", "done", at(9), at(12)), reply("s", "Stop")];
   assert.deepEqual(focusItems(done, memo), focusItems(done));
+});
+
+test("focus turn: every closing answer shows, in order, each after a marker for the steps since the one before", () => {
+  const items: ChatItem[] = [
+    user("u1", "fix it"),
+    cmd("c1", "a", "done", at(0), at(5)),
+    reply("n1", "note one"),
+    cmd("c2", "b", "done", at(6), at(10)),
+    answer("r1", "first answer"),
+    notice("v1", "Verify before you finish"),
+    think("t1"),
+    reply("n2", "note two"),
+    cmd("c3", "c", "done", at(20), at(30)),
+    cmd("c4", "d", "done", at(31), at(80)),
+    answer("r2", "second answer"),
+    user("u2", "thanks"),
+    answer("r3", "you're welcome"),
+  ];
+  const lines = focus(items).filter((l) => l !== "");
+  assert.deepEqual(lines.filter((l) => l !== "▎ You" && !l.startsWith("─")), ["▎ fix it", "· 2 steps · 10s ·", "first answer", "· 2 steps · 1m ·", "second answer", "▎ thanks", "you're welcome"]);
+  const memo: { focusMemo?: FocusMemo } = {};
+  for (let n = 1; n <= items.length; n++) {
+    const slice = items.slice(0, n);
+    const kept = focusItems(slice, memo);
+    const fresh = focusItems(slice);
+    assert.deepEqual(kept, fresh, `after ${n} items`);
+    kept.forEach((item, i) => assert.equal(item, fresh[i], `item ${i} after ${n}`));
+  }
+});
+
+test("focus live after a closing answer: it stays, and the newest note shows after a working marker", () => {
+  const items: ChatItem[] = [user("u1", "go"), cmd("c1", "a", "done", at(0), at(5)), answer("r1", "answer"), reply("n1", "checking"), cmd("c2", "b", "running", at(6))];
+  const lines = focus(items).filter((l) => l !== "");
+  assert.deepEqual(lines.filter((l) => l !== "▎ You"), ["▎ go", "· 1 step · 5s ·", "answer", "· working · 1 step ·", "checking"]);
 });
 
 test("focus: renders kept between rebuilds equal a fresh render, and switching views redraws", () => {

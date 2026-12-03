@@ -48,7 +48,8 @@ export type ChatItem =
   // `images`: how many images were attached (the chat marks them; Terminal draws them). `imageData`: the drawable ones.
   | { id: string; ts?: string; kind: "user"; text: string; images?: number; imageData?: ImageData[] }
   // `partial`: still streaming; the view shows a cursor at its end until it clears.
-  | { id: string; ts?: string; kind: "reply"; text: string; partial?: true }
+  // `closing`: its message made no tool calls, so it is an answer, not a progress note before more work.
+  | { id: string; ts?: string; kind: "reply"; text: string; partial?: true; closing?: true }
   | { id: string; ts?: string; kind: "thinking"; text: string; partial?: true }
   // `title`: a heading shown while folded (background jobs). `label`: the leading glyph and name, drawn in colour.
   | { id: string; ts?: string; kind: "notice"; text: string; title?: string; error?: true; label?: string }
@@ -138,6 +139,8 @@ function readBlocks(content: unknown, base: string, ts: string | undefined, from
   if (typeof content === "string") blocks = [{ type: "text", text: content }];
   else if (Array.isArray(content)) blocks = content;
   const live = streaming ? { partial: true as const } : {};
+  // A stored assistant message with no tool call (hidden ones count) ended the agent's work: its text is an answer.
+  const closing = !fromUser && !streaming && !blocks.some((b) => isRecord(b) && b.type === "toolCall") ? { closing: true as const } : {};
 
   blocks.forEach((block, index) => {
     if (!isRecord(block)) return;
@@ -146,7 +149,7 @@ function readBlocks(content: unknown, base: string, ts: string | undefined, from
       case "text": {
         if (typeof block.text !== "string" || block.text.trim() === "") return;
         const text = stripAnsi(block.text);
-        if (!fromUser) out.items.push({ id, ts, kind: "reply", text, ...live });
+        if (!fromUser) out.items.push({ id, ts, kind: "reply", text, ...live, ...closing });
         // An extension's wake-up sent as the user is not something the person said.
         else if (!isRelayedWake(text)) out.items.push({ id, ts, kind: "user", text });
         return;

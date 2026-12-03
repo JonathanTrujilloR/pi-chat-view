@@ -1,7 +1,8 @@
 // Focus view (S28, S29): only the conversation. Per turn your message, its questions and serious errors,
-// and only its last reply stay; thinking, tool steps, progress notes and other notices go, and one dim
-// marker says how many calls were hidden and how long ("· 12 steps · 4m ·"), or "· working · N steps ·"
-// while the agent is still at it.
+// every answer (a reply whose message made no tool calls) and the last reply stay; thinking, tool steps,
+// progress notes and other notices go, and before each answer one dim marker says how many calls were
+// hidden since the previous one and how long ("· 12 steps · 4m ·"), or "· working · N steps ·" while the
+// agent is still at it.
 //
 // Pure: the same items in, the shown ones (same objects) plus marker items out, so the renderer's
 // caches keep working by identity.
@@ -51,7 +52,7 @@ function markerText(turn: readonly ChatItem[], live: boolean): string | undefine
   return took === undefined ? `· ${steps} ·` : `· ${steps} · ${took} ·`;
 }
 
-/** Markers by their turn's first item: the same turn gives the same object, so it is cached by identity. */
+/** Markers by their stretch's first item: the same stretch gives the same object, so it is cached by identity. */
 const markers = new WeakMap<ChatItem, Extract<ChatItem, { kind: "notice" }>>();
 
 /** The last call's input and output, so a live rebuild reads only what changed (see `focusItems`). */
@@ -64,9 +65,11 @@ export interface FocusMemo {
 }
 
 /**
- * The items as the focus view shows them (S29). Per turn (one of your messages up to the next): your
- * message; the questions, stops, failed jobs and compaction marks in it, in order; one marker for the
- * turn's hidden calls; and only the turn's last reply, the progress notes before it hidden. With `memo`,
+ * The items as the focus view shows them (S29). A turn (one of your messages up to the next) is cut into
+ * stretches, each ending at an answer (a `closing` reply); the rest after the last answer is the final
+ * stretch. Per stretch: the questions, stops, failed jobs and compaction marks in it, in order; one marker
+ * for its hidden calls; then its answer, or for the final stretch its last reply, the progress notes before
+ * it hidden. With `memo`,
  * the turns before the one the first changed item touches are kept from the previous call: they are closed.
  */
 export function focusItems(items: readonly ChatItem[], memo?: { focusMemo?: FocusMemo }): ChatItem[] {
@@ -92,23 +95,34 @@ export function focusItems(items: readonly ChatItem[], memo?: { focusMemo?: Focu
   const turn = (start: number, end: number) => {
     turnAt.push(start);
     outAt.push(out.length);
-    const span = items.slice(start, end);
-    let reply: ChatItem | undefined;
-    for (const item of span) {
-      if (item.kind === "reply") reply = item;
-      else if (shown(item)) out.push(item);
-    }
-    const text = markerText(span, end === items.length);
-    if (text !== undefined) {
-      const first = span[0]!;
-      let marker = markers.get(first);
-      if (marker?.text !== text) {
-        marker = { id: `${FOCUS_MARKER}${first.id}`, kind: "notice", text };
-        markers.set(first, marker);
+    const stretch = (from: number, to: number, live: boolean) => {
+      if (from >= to) return;
+      const span = items.slice(from, to);
+      let reply: ChatItem | undefined;
+      for (const item of span) {
+        if (item.kind === "reply") reply = item;
+        else if (shown(item)) out.push(item);
       }
-      out.push(marker);
+      const text = markerText(span, live);
+      if (text !== undefined) {
+        const first = span[0]!;
+        let marker = markers.get(first);
+        if (marker?.text !== text) {
+          marker = { id: `${FOCUS_MARKER}${first.id}`, kind: "notice", text };
+          markers.set(first, marker);
+        }
+        out.push(marker);
+      }
+      if (reply !== undefined) out.push(reply);
+    };
+    let from = start;
+    for (let i = start; i < end; i++) {
+      const item = items[i]!;
+      if (item.kind !== "reply" || item.closing !== true) continue;
+      stretch(from, i + 1, false);
+      from = i + 1;
     }
-    if (reply !== undefined) out.push(reply);
+    stretch(from, end, end === items.length);
   };
   let start = from;
   for (let i = from + 1; i < items.length; i++) {
