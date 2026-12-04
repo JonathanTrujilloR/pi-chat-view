@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.1.0] - 2026-11-27
+## [0.1.0] - 2026-12-04
 
 First release on npm and in the Pi package gallery.
 

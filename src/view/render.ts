@@ -3,7 +3,7 @@
 // Pure: Pi's theme and pi-tui's text helpers come in as `RenderDeps`, so the look is testable with
 // plain-text stand-ins and this file never imports Pi.
 
-import type { ChatItem, ChatToolStatus } from "../model/items.ts";
+import type { ChatItem, ChatToolCall, ChatToolStatus } from "../model/items.ts";
 import type { CardStyle } from "./gentle-insets.ts";
 import { earlierLabel, failedLabel, groupRuns, isLive, isReviewBurst, isReviewStep, LIVE_TAIL, runSummary, shortPath, standsAlone, stepLine } from "../model/group.ts";
 import { focusItems, isFocusMarker, type FocusMemo } from "./focus.ts";
