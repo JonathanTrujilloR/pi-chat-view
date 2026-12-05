@@ -119,7 +119,7 @@ test("follow-bottom: scrolled up, the window stays on the same lines and '↓ N 
 
 // --- Expansion and clicks ---
 
-import { cardKey, outputKey, renderChatRows, runKey, thinkingKey } from "../src/view/render.ts";
+import { cardKey, noticeKey, outputAllKey, outputKey, renderChatRows, runKey, thinkingKey } from "../src/view/render.ts";
 
 const thought = (id: string, lines = 3): ChatItem => ({ id, kind: "thinking", text: Array.from({ length: lines }, (_, i) => `t${i}`).join("\n") });
 const say = (id: string, lines: number): ChatItem => ({ id, kind: "reply", text: Array.from({ length: lines }, (_, i) => `${id}${i}`).join("\n") });
@@ -224,14 +224,21 @@ test("global toggles flip the default for their kind and clear that kind's per-r
   assert.equal(v.isExpanded(runKey("x")), false, "default back to collapsed, override cleared");
 });
 
-test("ctrl+o opens runs only; cards and output rows keep their own state", () => {
+test("ctrl+o opens everything folded (runs, cards, long notices) but not thinking; outputs stay one at a time", () => {
   const v = realView([say("r", 1)], 12);
   v.toggle(cardKey("c1"));
   v.toggleAllTools();
   assert.equal(v.isExpanded(runKey("x")), true);
-  assert.equal(v.isExpanded(cardKey("c2")), false, "cards are not opened by ctrl+o");
-  assert.equal(v.isExpanded(cardKey("c1")), true, "a card opened by hand stays open");
-  assert.equal(v.isExpanded(outputKey("c1")), false);
+  assert.equal(v.isExpanded(cardKey("c2")), true, "cards open with ctrl+o");
+  assert.equal(v.isExpanded(cardKey("a1:2")), true, "ids with colons are cards too");
+  assert.equal(v.isExpanded(noticeKey("n1")), true, "long notices open with ctrl+o");
+  assert.equal(v.isExpanded(cardKey("c1")), true, "a card opened by hand is open too (choices reset)");
+  assert.equal(v.isExpanded(outputKey("c1")), false, "a card's full output still opens on its own");
+  assert.equal(v.isExpanded(outputAllKey("c1")), false);
+  assert.equal(v.isExpanded(thinkingKey("t")), false, "thinking is ctrl+t's");
+  v.toggle(cardKey("c3"));
+  v.toggleAllTools();
+  for (const key of [runKey("x"), cardKey("c2"), cardKey("c3"), noticeKey("n1")]) assert.equal(v.isExpanded(key), false, key);
 });
 
 test("click: a tool row opens its card, then its Output row opens the output", () => {

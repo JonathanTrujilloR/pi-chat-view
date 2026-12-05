@@ -75,7 +75,7 @@ pi -e git:github.com/JonathanTrujilloR/pi-chat-view
 | `ctrl+home` / `ctrl+end` | Jump to the top / back to the bottom |
 | Click a `›` row | Open or close a thinking block, a run of steps, a card or a long notice |
 | `ctrl+t` | Open or close every thinking block |
-| `ctrl+o` | Open or close every run of steps |
+| `ctrl+o` | Open or close everything folded: runs of steps, cards and long notices (a card's full output still opens with a click) |
 | `ctrl+f` or `/chat focus` · `/chat full` | Switch between the full chat and the focus view |
 | Click the pinned `↑ You:` row | Scroll back to that message |
 | Drag over text | Select and copy it (only the chat's text) |

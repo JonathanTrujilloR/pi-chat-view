@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import type { ChatItem, ChatToolCall, ChatToolStatus } from "../src/model/items.ts";
-import { cardKey, isRunKey, noticeKey, outputAllKey, outputKey, renderChat, renderChatRows, runKey, thinkingKey } from "../src/view/render.ts";
+import { cardKey, isFoldKey, isRunKey, noticeKey, outputAllKey, outputKey, renderChat, renderChatRows, runKey, thinkingKey } from "../src/view/render.ts";
 import { deps, strip } from "./fake-deps.ts";
 
 // A local wall-clock time, so the expected "hh:mm" holds in any time zone.
@@ -351,6 +351,9 @@ test("toggle keys are told apart: runs are the ones ctrl+o opens", () => {
   assert.equal(isRunKey(cardKey("a")), false);
   assert.equal(isRunKey(outputKey("a")), false);
   assert.equal(isRunKey(thinkingKey("a")), false);
+  // ctrl+o opens everything folded but thinking and a card's full output.
+  for (const key of [runKey("a"), cardKey("a"), cardKey("a1:2"), noticeKey("n")]) assert.equal(isFoldKey(key), true, key);
+  for (const key of [thinkingKey("a"), outputKey("a"), outputAllKey("a")]) assert.equal(isFoldKey(key), false, key);
 });
 
 test("cards fit the width", () => {

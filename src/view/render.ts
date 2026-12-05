@@ -233,8 +233,14 @@ export function splitFences(text: string): Segment[] {
   flush();
   return out;
 }
-/** Runs are what ctrl+o opens; cards and output rows open one at a time, so one keypress never floods the screen. */
+/** A run of steps (a review burst included). */
 export const isRunKey = (key: string) => key.startsWith("run:");
+/**
+ * What ctrl+o opens: everything folded (runs, cards, long notices) but thinking, which is ctrl+t's, and a
+ * card's full output, which opens one at a time so one keypress never pours whole logs on the screen.
+ */
+export const isFoldKey = (key: string) =>
+  isRunKey(key) || key.startsWith("notice:") || (key.startsWith("tool:") && !key.endsWith(":output") && !key.endsWith(":output:all"));
 /** The toggle of a notice too long for one row (a background job's report, a long machine note). */
 export const noticeKey = (id: string) => `notice:${id}`;
 /** The toggle of one tool call's card, keyed by its call id. */

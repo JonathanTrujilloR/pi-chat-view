@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- `ctrl+o` in the chat opens or closes everything folded at once: runs of steps, cards and long notices
+  (thinking stays on `ctrl+t`; a card's full output still opens with a click).
+
 ## [0.1.1] - 2026-12-05
 
 ### Added

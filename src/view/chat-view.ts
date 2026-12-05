@@ -11,7 +11,7 @@
 // text captures the mouse, so the drag and release come here and Pi starts no selection of its own.
 
 import type { ChatItem } from "../model/items.ts";
-import { isRunKey, isThinkingKey, type ChatRows, type ImageSpan } from "./render.ts";
+import { isFoldKey, isThinkingKey, type ChatRows, type ImageSpan } from "./render.ts";
 
 /** Columns kept clear on each side of the chat's content, header and pinned row included. 0 reverts. */
 export const MARGIN = 2;
@@ -153,8 +153,8 @@ export class ChatView {
   }
 
   isExpanded(key: string): boolean {
-    // Cards and output rows start closed whatever ctrl+o says: it opens runs only, so the screen stays readable.
-    return this.overrides.get(key) ?? (isThinkingKey(key) ? this.thinkingOpen : isRunKey(key) ? this.toolsOpen : false);
+    // A card's full output starts closed whatever ctrl+o says (see isFoldKey).
+    return this.overrides.get(key) ?? (isThinkingKey(key) ? this.thinkingOpen : isFoldKey(key) ? this.toolsOpen : false);
   }
 
   /** Open or close one row. Scrolled up, the row keeps its screen row (see `lines`). */
@@ -172,10 +172,10 @@ export class ChatView {
     this.version++;
   }
 
-  /** ctrl+o: every run of steps, and the default for new ones; per-run choices reset, cards stay. */
+  /** ctrl+o: everything folded but thinking (runs, cards, long notices), and the default for new ones; per-row choices reset. */
   toggleAllTools(): void {
     this.toolsOpen = !this.toolsOpen;
-    for (const key of [...this.overrides.keys()]) if (isRunKey(key)) this.overrides.delete(key);
+    for (const key of [...this.overrides.keys()]) if (isFoldKey(key)) this.overrides.delete(key);
     this.expansion++;
     this.version++;
   }
