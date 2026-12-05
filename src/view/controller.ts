@@ -96,6 +96,8 @@ export function parseViewMode(raw: unknown): ChatViewMode {
 
 /** Switches full ⇄ focus while the chat is open (S28). */
 export const FOCUS_KEY = "ctrl+f";
+/** A second key for "open everything": ctrl+o belongs to some terminals and panes. */
+export const EXPAND_KEY = "alt+o";
 
 /**
  * Keys the chat takes while it is on screen, by Pi's ids with their default keys as the fallback:
@@ -335,6 +337,11 @@ export function createChatToggle(deps: ControllerDeps): ChatToggle {
     // Escape drops a chat selection; with none, it is Pi's (and Gentle's) as always.
     if (s.view.hasSelection() && (keybindings.matches?.(data, "tui.select.cancel") === true || deps.matchesKey(data, "escape"))) {
       s.view.clearSelection();
+      s.tui?.requestRender();
+      return { consume: true };
+    }
+    if (deps.matchesKey(data, EXPAND_KEY)) {
+      s.view.toggleAllTools();
       s.tui?.requestRender();
       return { consume: true };
     }

@@ -6,6 +6,7 @@
 
 - `ctrl+o` in the chat opens or closes everything folded at once: runs of steps, cards and long notices
   (thinking stays on `ctrl+t`; a card's full output still opens with a click).
+- `alt+o` does the same as `ctrl+o`, for terminals and panes that keep `ctrl+o` for themselves.
 
 ## [0.1.1] - 2026-12-05
 

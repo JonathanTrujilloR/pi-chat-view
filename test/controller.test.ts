@@ -254,9 +254,15 @@ test("ctrl+t / ctrl+o toggle every thinking row / tool run while open, and pass 
   assert.deepEqual(onKey!("ctrl+t"), { consume: true });
   assert.match(text(), /✻<\/dim> <i><thinkingText>why<\/thinkingText><\/i>/);
   assert.match(text(), /because/);
+  // alt+o does the same as ctrl+o, for terminals or panes that keep ctrl+o for themselves.
+  assert.deepEqual(onKey!("alt+o"), { consume: true });
+  assert.match(text(), /›<\/dim> <muted>2 commands<\/muted>/);
+  assert.deepEqual(onKey!("alt+o"), { consume: true });
+  assert.match(text(), /⌄<\/dim> <muted>2 commands<\/muted>/);
   h.chat.toggle(h.ctx);
   assert.equal(onKey!("ctrl+t"), undefined, "closed: Pi's thinking toggle again");
   assert.equal(onKey!("ctrl+o"), undefined);
+  assert.equal(onKey!("alt+o"), undefined, "closed: alt+o is nobody's but the terminal's");
 });
 
 test("expand toggles honour Pi's app.thinking.toggle / app.tools.expand bindings", () => {
