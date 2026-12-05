@@ -1,5 +1,6 @@
-// Focus view (S28, S29): only the conversation. Per turn your message, its questions and serious errors,
-// every answer (a reply whose message made no tool calls) and the last reply stay; thinking, tool steps,
+// Focus view (S28, S29, S31): only the conversation. Per turn your message, its questions and serious errors,
+// the agent's first reply, every answer (a reply whose message made no tool calls) and the last reply stay;
+// thinking, tool steps,
 // progress notes and other notices go, and before each answer one dim marker says how many calls were
 // hidden since the previous one and how long ("· 12 steps · 4m ·"), or "· working · N steps ·" while the
 // agent is still at it.
@@ -66,7 +67,7 @@ export interface FocusMemo {
 
 /**
  * The items as the focus view shows them (S29). A turn (one of your messages up to the next) is cut into
- * stretches, each ending at an answer (a `closing` reply); the rest after the last answer is the final
+ * stretches, each ending at an answer (a `closing` reply) or at the turn's first reply; the rest after the last is the final
  * stretch. Per stretch: the questions, stops, failed jobs and compaction marks in it, in order; one marker
  * for its hidden calls; then its answer, or for the final stretch its last reply, the progress notes before
  * it hidden. With `memo`,
@@ -115,10 +116,15 @@ export function focusItems(items: readonly ChatItem[], memo?: { focusMemo?: Focu
       }
       if (reply !== undefined) out.push(reply);
     };
+    // The turn's first reply is the agent answering you (S31): it shows even when tool calls follow it.
+    // At the turn's end it is simply the last reply, so the final stretch keeps its live marker.
+    let first = -1;
+    for (let i = start; i < end && first < 0; i++) if (items[i]!.kind === "reply") first = i;
     let from = start;
     for (let i = start; i < end; i++) {
       const item = items[i]!;
-      if (item.kind !== "reply" || item.closing !== true) continue;
+      if (item.kind !== "reply") continue;
+      if (item.closing !== true && (i !== first || i === end - 1)) continue;
       stretch(from, i + 1, false);
       from = i + 1;
     }

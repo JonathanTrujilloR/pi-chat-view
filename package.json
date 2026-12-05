@@ -1,6 +1,6 @@
 {
   "name": "pi-chat-view",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A chat view for Pi: toggle Chat ⇄ Terminal with alt+c. Fits Gentle Shell too.",
   "keywords": [
     "pi-package",

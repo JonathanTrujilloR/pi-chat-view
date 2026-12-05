@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.1] - 2026-12-05
+
+### Fixed
+
+- Focus view (`ctrl+f`) hid the agent's first reply to your message when it went on working right after (for
+  example "You're right, it's Folio. Let me check how to install Strata:"). It now always shows, after a dim
+  `· N steps ·` mark for the steps before it.
+
 ## [0.1.0] - 2026-12-04
 
 First release on npm and in the Pi package gallery.
