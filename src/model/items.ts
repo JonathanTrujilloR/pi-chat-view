@@ -46,7 +46,8 @@ export type ChatToolCall = ToolCall & {
 /** One block of the chat. `ts` is the ISO timestamp of the entry it came from. */
 export type ChatItem =
   // `images`: how many images were attached (the chat marks them; Terminal draws them). `imageData`: the drawable ones.
-  | { id: string; ts?: string; kind: "user"; text: string; images?: number; imageData?: ImageData[] }
+  // `imagePaths`: image files named in the text (a pasted image Pi sent as its path); the view reads them.
+  | { id: string; ts?: string; kind: "user"; text: string; images?: number; imageData?: ImageData[]; imagePaths?: string[] }
   // `partial`: still streaming; the view shows a cursor at its end until it clears.
   // `closing`: its message made no tool calls, so it is an answer, not a progress note before more work.
   | { id: string; ts?: string; kind: "reply"; text: string; partial?: true; closing?: true }
@@ -279,6 +280,7 @@ class Transcript {
     const fromUser = m.role === "user";
     const { items, answerable } = readBlocks(m.content, id, ts, fromUser, false, (callId) => this.hidden.add(callId));
     if (fromUser) attachImages(items, id, ts, m.content);
+    if (fromUser) attachImagePaths(items);
     const offset = this.items.length;
     this.items.push(...items);
     for (const item of answerable) this.pending.set(item.id, { item, index: offset + items.indexOf(item) });
@@ -330,6 +332,26 @@ function attachImages(items: ChatItem[], base: string, ts: string | undefined, c
   host.images = count;
   const drawable = drawableImages(content);
   if (drawable.length > 0) host.imageData = drawable;
+}
+
+/** An absolute (or `~/`) path to an image file, standing alone between spaces or line ends. Not a URL. */
+const IMAGE_PATH = /(?<=^|\s)(?:\/|~\/)\S+\.(?:png|jpe?g|gif|webp)(?=\s|$)/gi;
+
+/**
+ * Image files named in a user message's text (S32): Pi sends a pasted image as its path. Each goes on
+ * the item as `imagePaths` and counts as an image; a line holding nothing but such paths leaves the
+ * text, while a path inside a sentence stays where it is. The items are fresh from `readBlocks`.
+ */
+function attachImagePaths(items: ChatItem[]): void {
+  for (const item of items) {
+    if (item.kind !== "user") continue;
+    const paths = [...new Set(item.text.match(IMAGE_PATH) ?? [])];
+    if (paths.length === 0) continue;
+    const kept = item.text.split("\n").filter((line) => line.trim() === "" || line.replace(IMAGE_PATH, "").trim() !== "");
+    item.text = kept.join("\n").replace(/^(?:[ \t]*\n)+/, "").replace(/(?:\n[ \t]*)+$/, "").replace(/^[ \t]+$/, "");
+    item.imagePaths = paths;
+    item.images = (item.images ?? 0) + paths.length;
+  }
 }
 
 /** The failed copy of a call that will never be answered, made once per call so its identity is stable across renders. */

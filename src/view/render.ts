@@ -27,6 +27,11 @@ export interface RenderDeps {
    * here, and the image marker stands in for it.
    */
   image?(data: string, mimeType: string, maxWidthCells: number, width: number): string[] | undefined;
+  /**
+   * An image file named in your message (S32), read as base64, or undefined when it is gone, too big or
+   * not an image. Default: none read, so those images show as the marker.
+   */
+  readImage?(path: string): { data: string; mimeType: string } | undefined;
   /** Code highlighted for `lang` (may be ""), one string per source line. Default: the plain lines. */
   code?(code: string, lang: string, width: number): string[];
   /** Thinking text as Pi draws it (italic `thinkingText` Markdown). Default: Markdown in `thinkingText`. */
@@ -410,7 +415,16 @@ export function renderChatRows(all: readonly ChatItem[], width: number, deps: Re
     const rows: Row[] = [fg("warning", label), ...body].map((l) => ({ line: boxed(l) }));
     if (item.images) {
       const marker = (n: number) => [boxed(fg("muted", `${imagesLabel(n)} attached`))];
-      rows.push(...imageRows(item.imageData, item.images, USER_IMAGE_CELLS, room, boxed, marker));
+      const files = (item.imagePaths ?? []).flatMap((path) => {
+        try {
+          const read = deps.readImage?.(path);
+          return read === undefined ? [] : [read];
+        } catch {
+          return [];
+        }
+      });
+      const data = files.length === 0 ? item.imageData : [...(item.imageData ?? []), ...files];
+      rows.push(...imageRows(data, item.images, USER_IMAGE_CELLS, room, boxed, marker));
     }
     return rows;
   };

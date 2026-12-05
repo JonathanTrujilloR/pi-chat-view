@@ -2,6 +2,11 @@
 
 ## [0.1.1] - 2026-12-05
 
+### Added
+
+- An image file path in your message (like a pasted `/tmp/pi-clipboard-….png`) shows as the image, and
+  enlarges on click; a line that held only the path leaves the text.
+
 ### Fixed
 
 - Focus view (`ctrl+f`) hid the agent's first reply to your message when it went on working right after (for

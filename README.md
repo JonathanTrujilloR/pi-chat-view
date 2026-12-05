@@ -106,6 +106,7 @@ Esc+; Ghostty: `macos-option-as-alt = true`), or just type `/chat`.
   moves you until you come back to the end.
 - **Images**: on terminals with the Kitty graphics protocol (Ghostty, Kitty) images are drawn inside the chat;
   elsewhere a `🖼️ image` marker stands in and `alt+c` shows them in Terminal. Click one to see it large; `Esc` closes it.
+  A pasted image that reached the message as its file path (`/tmp/pi-clipboard-….png`) shows as the image, not the path.
 
 ## Focus view
 

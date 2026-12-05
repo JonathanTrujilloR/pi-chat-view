@@ -3,7 +3,7 @@
 // Pi resolves these packages when it loads the extension; node tests cannot, so nothing else
 // under src/ imports them.
 
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -69,6 +69,33 @@ function kittyImage(data: string, mimeType: string, maxWidthCells: number, width
     // A text fallback (e.g. a non-PNG with no transcoder) has no image sequence: use the chat's marker.
     // Pi 1.6 render output is read-only (and cached): hand the chat its own copy.
     return rows.length > 0 && rows[0]!.includes("\x1b_G") ? [...rows] : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Image files named in your messages (S32), read once each: by path, size and change time. */
+const MAX_FILE_BYTES = 20 * 1024 * 1024;
+const MAX_FILES = 32;
+const MIME: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
+const files = new Map<string, { data: string; mimeType: string }>();
+
+/** An image file as base64, or undefined when it is gone, not a file, too big or not an image. Never throws. */
+function readImageFile(path: string): { data: string; mimeType: string } | undefined {
+  try {
+    const mimeType = MIME[path.slice(path.lastIndexOf(".") + 1).toLowerCase()];
+    if (mimeType === undefined) return undefined;
+    const full = path.startsWith("~/") ? join(homedir(), path.slice(2)) : path;
+    const stat = statSync(full);
+    if (!stat.isFile() || stat.size > MAX_FILE_BYTES) return undefined;
+    const key = `${full}\0${stat.size}\0${stat.mtimeMs}`;
+    let file = files.get(key);
+    if (file === undefined) {
+      file = { data: readFileSync(full).toString("base64"), mimeType };
+      if (files.size >= MAX_FILES) files.delete(files.keys().next().value!);
+      files.set(key, file);
+    }
+    return file;
   } catch {
     return undefined;
   }
@@ -209,6 +236,7 @@ export function createPiChatView(theme: Theme, cardStyle: () => CardStyle = () =
     truncate: (text, width) => truncateToWidth(text, width, "…"),
     wrap: (text, width) => wrapTextWithAnsi(text, width),
     image: kittyImage,
+    readImage: readImageFile,
     // Pi's own highlighting, as in its transcript; an unknown language or an error gives plain lines.
     code: (code, lang) => {
       try {
