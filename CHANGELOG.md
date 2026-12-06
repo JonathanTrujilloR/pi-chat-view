@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Keys did nothing but flicker on terminals with the Kitty keyboard protocol (Ghostty, Kitty): the key's
+  release event reads as the key itself, so every press was undone by its own release. Releases are now
+  swallowed, and one press is one toggle.
+
 ### Changed
 
 - `ctrl+o` in the chat opens or closes everything folded at once: runs of steps, cards and long notices

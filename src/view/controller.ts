@@ -96,6 +96,13 @@ export function parseViewMode(raw: unknown): ChatViewMode {
 
 /** Switches full ⇄ focus while the chat is open (S28). */
 export const FOCUS_KEY = "ctrl+f";
+/**
+ * A key release as the Kitty keyboard protocol reports it (Ghostty, Kitty, Herdr): `CSI code;mods:3 u`,
+ * sometimes with the typed text after it. Pi's `matchesKey` reads a release as the key itself, so without
+ * this every press would be undone by its own release and nothing would ever stay open.
+ */
+const KEY_RELEASE = /^\x1b\[[0-9;]*:3(?:;[0-9:;]*)?[A-Za-z~]$/;
+export const isKeyRelease = (data: string): boolean => KEY_RELEASE.test(data);
 /** A second key for "open everything": ctrl+o belongs to some terminals and panes. */
 export const EXPAND_KEY = "alt+o";
 
@@ -326,34 +333,41 @@ export function createChatToggle(deps: ControllerDeps): ChatToggle {
   const onKey = (s: Session, keybindings: KeybindingsLike) => (data: string) => {
     // Only while the chat is on screen: hidden, the keys belong to Pi again.
     if (session !== s || s.view === undefined || s.height <= 0) return undefined;
+    // A release is the press's echo: take it (so Pi does not act on it either) and do nothing.
+    const released = isKeyRelease(data);
+    const act = (run: () => void) => {
+      if (!released) run();
+      return { consume: true };
+    };
     // An image modal is open: its close keys close it (alt+c never reaches Pi's toggle); the rest is its own.
     if (s.modal !== undefined) {
       if (["escape", "alt+c", "q"].some((key) => deps.matchesKey(data, key))) {
-        closeModal(s);
-        return { consume: true };
+        return act(() => closeModal(s));
       }
       return undefined;
     }
     // Escape drops a chat selection; with none, it is Pi's (and Gentle's) as always.
     if (s.view.hasSelection() && (keybindings.matches?.(data, "tui.select.cancel") === true || deps.matchesKey(data, "escape"))) {
-      s.view.clearSelection();
-      s.tui?.requestRender();
-      return { consume: true };
+      return act(() => {
+        s.view!.clearSelection();
+        s.tui?.requestRender();
+      });
     }
     if (deps.matchesKey(data, EXPAND_KEY)) {
-      s.view.toggleAllTools();
-      s.tui?.requestRender();
-      return { consume: true };
+      return act(() => {
+        s.view!.toggleAllTools();
+        s.tui?.requestRender();
+      });
     }
     if (deps.matchesKey(data, FOCUS_KEY)) {
-      choose(mode === "focus" ? "full" : "focus");
-      return { consume: true };
+      return act(() => choose(mode === "focus" ? "full" : "focus"));
     }
-    for (const [id, key, act] of KEYS) {
+    for (const [id, key, run] of KEYS) {
       if (keybindings.matches?.(data, id) === true || deps.matchesKey(data, key)) {
-        act(s.view);
-        s.tui?.requestRender();
-        return { consume: true };
+        return act(() => {
+          run(s.view!);
+          s.tui?.requestRender();
+        });
       }
     }
     return undefined;

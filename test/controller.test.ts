@@ -265,6 +265,39 @@ test("ctrl+t / ctrl+o toggle every thinking row / tool run while open, and pass 
   assert.equal(onKey!("alt+o"), undefined, "closed: alt+o is nobody's but the terminal's");
 });
 
+// Ghostty and other terminals with the Kitty keyboard protocol also send a release event, and Pi's
+// matchesKey reads it as the same key: acting on both would undo every toggle (one press, no change).
+test("a key's release event is swallowed, not acted on: one press is one toggle", () => {
+  // Real sequences: ctrl+o pressed, auto-repeated (:2) and released (:3).
+  const PRESS = "\x1b[111;5u";
+  const REPEAT = "\x1b[111;5:2u";
+  const RELEASE = "\x1b[111;5:3u";
+  const RELEASE_TEXT = "\x1b[111;5:3;111u";
+  const h = harness({
+    matchesKey: (data, key) => (data.startsWith("\x1b[111;5") ? key === "ctrl+o" : data === key),
+  });
+  h.ctx.sessionManager.getBranch = () => [
+    { type: "message", id: "a1", message: { role: "assistant", content: [
+      { type: "toolCall", id: "c1", name: "bash", arguments: { command: "ls" } },
+      { type: "toolCall", id: "c2", name: "bash", arguments: { command: "pwd" } },
+    ] } },
+    { type: "message", id: "r1", message: { role: "toolResult", toolCallId: "c1", content: [{ type: "text", text: "" }] } },
+    { type: "message", id: "r2", message: { role: "toolResult", toolCallId: "c2", content: [{ type: "text", text: "" }] } },
+  ];
+  h.chat.toggle(h.ctx);
+  const [onKey] = h.handlers;
+  const open = () => /<b>Run<\/b>/.test(h.view!.render(80).join("\n"));
+  assert.equal(open(), false);
+  assert.deepEqual(onKey!(PRESS), { consume: true });
+  assert.equal(open(), true, "the press opens");
+  for (const release of [RELEASE, RELEASE_TEXT]) {
+    assert.deepEqual(onKey!(release), { consume: true }, "the release is ours too, so Pi never sees it");
+    assert.equal(open(), true, "but it changes nothing");
+  }
+  assert.deepEqual(onKey!(REPEAT), { consume: true });
+  assert.equal(open(), false, "holding the key still repeats, as any terminal key does");
+});
+
 test("expand toggles honour Pi's app.thinking.toggle / app.tools.expand bindings", () => {
   const h = harness({ matches: (data, id) => (data === "T" && id === "app.thinking.toggle") || (data === "O" && id === "app.tools.expand") });
   h.chat.toggle(h.ctx);
